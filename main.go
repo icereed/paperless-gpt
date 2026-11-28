@@ -214,6 +214,12 @@ func main() {
 		return callCtx
 	}
 
+	// Say what new tags and correspondents will get before the marker tags
+	// below may create the first ones.
+	if createdObjectOwner == CreatedObjectOwnerPaperlessDefaults {
+		client.logCreatedObjectDefaults(startupCtx())
+	}
+
 	// Ensure the fail tag exists in paperless-ngx. paperless-gpt applies this
 	// tag mechanically when document processing fails (see processAutoTagDocuments),
 	// so it must be available regardless of the CREATE_NEW_TAGS setting.
@@ -930,9 +936,9 @@ func validateOrDefaultEnvVars() {
 	switch createdObjectOwner {
 	case "":
 		createdObjectOwner = CreatedObjectOwnerAPIUser
-	case CreatedObjectOwnerAPIUser, CreatedObjectOwnerNone:
+	case CreatedObjectOwnerAPIUser, CreatedObjectOwnerNone, CreatedObjectOwnerPaperlessDefaults:
 	default:
-		log.Fatalf("Invalid CREATED_OBJECT_OWNER value: %q (must be %q or %q)", createdObjectOwner, CreatedObjectOwnerAPIUser, CreatedObjectOwnerNone)
+		log.Fatalf("Invalid CREATED_OBJECT_OWNER value: %q (must be %q, %q or %q)", createdObjectOwner, CreatedObjectOwnerAPIUser, CreatedObjectOwnerNone, CreatedObjectOwnerPaperlessDefaults)
 	}
 	if pdfUploadMode == PDFUploadModeVersion && pdfReplace {
 		log.Warnf("PDF_REPLACE is ignored when PDF_UPLOAD_MODE=%s: versions never delete anything", PDFUploadModeVersion)
