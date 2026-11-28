@@ -39,6 +39,8 @@ type PaperlessClient struct {
 	APIToken    string
 	HTTPClient  *http.Client
 	CacheFolder string
+	// CreatedObjectOwner is CreatedObjectOwnerAPIUser or CreatedObjectOwnerNone.
+	CreatedObjectOwner string
 }
 
 // CustomField represents a custom field from the Paperless-ngx API
@@ -1825,6 +1827,197 @@ func urlEncode(s string) string {
 	return strings.ReplaceAll(s, " ", "+")
 }
 
+// createObjectBody marshals the body for creating a tag or correspondent.
+// paperless-ngx makes the request user the owner unless the body carries an
+// "owner" key, so CREATED_OBJECT_OWNER=none adds an explicit "owner": null and
+// CREATED_OBJECT_OWNER=paperless_defaults adds the API user's default owner
+// and permissions (see permissionDefaults). An owner or permissions the caller
+// set are kept.
+func (client *PaperlessClient) createObjectBody(ctx context.Context, v interface{}) ([]byte, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+
+	var defaults createdObjectDefaults
+	switch client.CreatedObjectOwner {
+	case CreatedObjectOwnerNone:
+		defaults.owner = json.RawMessage("null")
+	case CreatedObjectOwnerPaperlessDefaults:
+		defaults, err = client.permissionDefaults(ctx)
+		if err != nil {
+			// The API user as owner is what happens without the setting,
+			// and it gives nobody else access.
+			log.Warnf("CREATED_OBJECT_OWNER=%s: %v. Creating the object with the API user as owner and no extra permissions.", CreatedObjectOwnerPaperlessDefaults, err)
+			return data, nil
+		}
+	}
+	if defaults.owner == nil && defaults.permissions == nil {
+		return data, nil
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	if _, ok := fields["owner"]; !ok && defaults.owner != nil {
+		fields["owner"] = defaults.owner
+	}
+	if defaults.permissions != nil && !grantsPermissions(fields["set_permissions"]) {
+		permissions, err := json.Marshal(defaults.permissions)
+		if err != nil {
+			return nil, err
+		}
+		fields["set_permissions"] = permissions
+	}
+	return json.Marshal(fields)
+}
+
+// createdObjectDefaults is what createObjectBody adds to a new object.
+type createdObjectDefaults struct {
+	// owner is the "owner" value to send. nil leaves the key out, so the
+	// API user becomes the owner; "null" creates an unowned object.
+	owner json.RawMessage
+	// permissions is nil when the defaults give nobody extra access.
+	permissions *ObjectPermissions
+}
+
+// String describes the defaults for the startup log.
+func (d createdObjectDefaults) String() string {
+	owner := "owned by the API user"
+	switch {
+	case string(d.owner) == "null":
+		owner = "unowned"
+	case d.owner != nil:
+		owner = "owned by user " + string(d.owner)
+	}
+	if d.permissions == nil {
+		return owner + "; no extra permissions"
+	}
+	p := d.permissions
+	return fmt.Sprintf("%s; view: users %v groups %v; change: users %v groups %v",
+		owner, p.View.Users, p.View.Groups, p.Change.Users, p.Change.Groups)
+}
+
+// permissionDefaults reads the default owner and permissions for new objects
+// that the API user has set in the paperless-ngx web UI (Settings >
+// Permissions). paperless-ngx keeps them in the user's UI settings and only
+// the web UI applies them, so an API client has to send them itself. They
+// are read for every new object, so a change in the web UI applies without a
+// restart.
+//
+// Like the web UI, a missing default owner means the creating user and null
+// means no owner.
+func (client *PaperlessClient) permissionDefaults(ctx context.Context) (createdObjectDefaults, error) {
+	resp, err := client.Do(ctx, "GET", "api/ui_settings/", nil)
+	if err != nil {
+		return createdObjectDefaults{}, fmt.Errorf("could not read the API user's UI settings: %w", err)
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusForbidden:
+		return createdObjectDefaults{}, errors.New("the API user may not read its UI settings (GET /api/ui_settings/ returned 403; it needs the view permission on UI settings)")
+	default:
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return createdObjectDefaults{}, fmt.Errorf("GET /api/ui_settings/ returned %d: %s", resp.StatusCode, string(bodyBytes))
+	}
+
+	var uiSettings struct {
+		Settings struct {
+			Permissions *struct {
+				DefaultOwner      json.RawMessage `json:"default_owner"`
+				DefaultViewUsers  []int           `json:"default_view_users"`
+				DefaultViewGroups []int           `json:"default_view_groups"`
+				DefaultEditUsers  []int           `json:"default_edit_users"`
+				DefaultEditGroups []int           `json:"default_edit_groups"`
+			} `json:"permissions"`
+		} `json:"settings"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&uiSettings); err != nil {
+		return createdObjectDefaults{}, fmt.Errorf("could not parse the API user's UI settings: %w", err)
+	}
+	p := uiSettings.Settings.Permissions
+	if p == nil {
+		return createdObjectDefaults{}, errors.New("the API user has no default permissions yet (log in to paperless-ngx as that user and set them under Settings > Permissions)")
+	}
+
+	owner, err := defaultOwnerValue(p.DefaultOwner)
+	if err != nil {
+		return createdObjectDefaults{}, err
+	}
+	defaults := createdObjectDefaults{owner: owner}
+	// A list the user never set is empty, as in the web UI.
+	orEmpty := func(ids []int) []int {
+		if ids == nil {
+			return []int{}
+		}
+		return ids
+	}
+	permissions := ObjectPermissions{
+		View:   PermissionGrantees{Users: orEmpty(p.DefaultViewUsers), Groups: orEmpty(p.DefaultViewGroups)},
+		Change: PermissionGrantees{Users: orEmpty(p.DefaultEditUsers), Groups: orEmpty(p.DefaultEditGroups)},
+	}
+	if !permissions.isEmpty() {
+		defaults.permissions = &permissions
+	}
+	return defaults, nil
+}
+
+// defaultOwnerValue turns settings.permissions.default_owner into the "owner"
+// value of a create request: nil (key left out, the API user becomes the
+// owner) when it is missing, "null" when it is null, otherwise the user id.
+// The web UI converts a stored string to a number, so this does too.
+func defaultOwnerValue(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if string(raw) == "null" {
+		return raw, nil
+	}
+	var value interface{}
+	_ = json.Unmarshal(raw, &value)
+	id := 0
+	switch v := value.(type) {
+	case float64:
+		if v == math.Trunc(v) {
+			id = int(v)
+		}
+	case string:
+		id, _ = strconv.Atoi(strings.TrimSpace(v))
+	}
+	if id <= 0 {
+		return nil, fmt.Errorf("the default owner %s in the API user's UI settings is not a user id", string(raw))
+	}
+	return json.RawMessage(strconv.Itoa(id)), nil
+}
+
+// grantsPermissions reports whether a marshalled set_permissions value gives
+// anyone access, i.e. whether the caller set permissions on purpose.
+func grantsPermissions(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var p ObjectPermissions
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return true // not ours to replace
+	}
+	return !p.isEmpty()
+}
+
+// logCreatedObjectDefaults reports at startup what
+// CREATED_OBJECT_OWNER=paperless_defaults will apply, so a missing permission
+// or missing defaults show up before the first object is created.
+func (client *PaperlessClient) logCreatedObjectDefaults(ctx context.Context) {
+	defaults, err := client.permissionDefaults(ctx)
+	if err != nil {
+		log.Warnf("CREATED_OBJECT_OWNER=%s: %v. Until this is fixed, new tags and correspondents get the API user as owner and no extra permissions.", CreatedObjectOwnerPaperlessDefaults, err)
+		return
+	}
+	log.Infof("CREATED_OBJECT_OWNER=%s: new tags and correspondents will be %s", CreatedObjectOwnerPaperlessDefaults, defaults)
+}
+
 // instantiateCorrespondent creates a new Correspondent object with default values
 func instantiateCorrespondent(name string) Correspondent {
 	return Correspondent{
@@ -1853,7 +2046,7 @@ func (client *PaperlessClient) CreateOrGetCorrespondent(ctx context.Context, cor
 
 	// If not found, create new correspondent
 	url := "api/correspondents/"
-	jsonData, err := json.Marshal(correspondent)
+	jsonData, err := client.createObjectBody(ctx, correspondent)
 	if err != nil {
 		return 0, err
 	}
@@ -2062,7 +2255,7 @@ func (client *PaperlessClient) CreateTag(ctx context.Context, tagName string) (i
 		Name string `json:"name"`
 	}
 
-	requestBody, err := json.Marshal(tagRequest{Name: tagName})
+	requestBody, err := client.createObjectBody(ctx, tagRequest{Name: tagName})
 	if err != nil {
 		return 0, fmt.Errorf("error marshaling tag request: %w", err)
 	}

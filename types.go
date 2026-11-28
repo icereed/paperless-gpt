@@ -200,22 +200,49 @@ type Correspondent struct {
 	IsInsensitive     bool   `json:"is_insensitive"`
 	// omitempty so nil owners are dropped from the JSON body; paperless-ngx
 	// then falls back to the request user (request.user) as the owner of
-	// the newly created object. Sending "owner": null overrides that and
-	// produces ownerless correspondents — they still appear in the
-	// correspondents list, but documents assigned to them are shown as
-	// "private" in the UI instead of the correspondent name.
-	Owner          *int `json:"owner,omitempty"`
-	SetPermissions struct {
-		View struct {
-			Users  []int `json:"users"`
-			Groups []int `json:"groups"`
-		} `json:"view"`
-		Change struct {
-			Users  []int `json:"users"`
-			Groups []int `json:"groups"`
-		} `json:"change"`
-	} `json:"set_permissions"`
+	// the newly created object. CREATED_OBJECT_OWNER=none and
+	// CREATED_OBJECT_OWNER=paperless_defaults can add an owner instead (see
+	// PaperlessClient.createObjectBody).
+	Owner          *int              `json:"owner,omitempty"`
+	SetPermissions ObjectPermissions `json:"set_permissions"`
 }
+
+// ObjectPermissions is the set_permissions field of a paperless-ngx object:
+// who may view it and who may change it besides its owner. Change implies
+// view.
+type ObjectPermissions struct {
+	View   PermissionGrantees `json:"view"`
+	Change PermissionGrantees `json:"change"`
+}
+
+// PermissionGrantees are the users and groups that get one kind of access.
+type PermissionGrantees struct {
+	Users  []int `json:"users"`
+	Groups []int `json:"groups"`
+}
+
+// isEmpty reports whether the permissions grant nothing to anyone.
+func (p ObjectPermissions) isEmpty() bool {
+	return len(p.View.Users) == 0 && len(p.View.Groups) == 0 &&
+		len(p.Change.Users) == 0 && len(p.Change.Groups) == 0
+}
+
+// Owner of the tags and correspondents paperless-gpt creates (CREATED_OBJECT_OWNER).
+const (
+	// CreatedObjectOwnerAPIUser omits the owner, so paperless-ngx makes the
+	// user behind PAPERLESS_API_TOKEN the owner. Other users only see the
+	// object if they are granted permissions on it.
+	CreatedObjectOwnerAPIUser = "api_user"
+	// CreatedObjectOwnerNone sends "owner": null. paperless-ngx shows unowned
+	// objects to every user, and every user with the model permission can
+	// edit or delete them.
+	CreatedObjectOwnerNone = "none"
+	// CreatedObjectOwnerPaperlessDefaults sends the default owner and
+	// permissions the API user has set in the paperless-ngx web UI
+	// (Settings > Permissions). The web UI fills them in when that user
+	// creates an object; the API does not apply them on its own.
+	CreatedObjectOwnerPaperlessDefaults = "paperless_defaults"
+)
 
 // OCROptions contains options for the OCR processing
 // Searchable-PDF upload modes (PDF_UPLOAD_MODE).
