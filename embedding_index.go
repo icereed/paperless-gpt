@@ -234,6 +234,19 @@ func (app *App) indexDocuments(ctx context.Context, mode string, catalog documen
 		return err
 	}
 	if snapshotOK {
+		// A shifting page can omit an id that was in the snapshot. Fetch those
+		// directly so a build still creates their embeddings.
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if _, already := done[id]; already {
+				continue
+			}
+			if err := app.indexOneDocument(ctx, mode, catalog, DocumentStub{ID: id}); err != nil {
+				return err
+			}
+		}
 		if err := app.Embeddings.DeleteMissing(keep); err != nil {
 			return fmt.Errorf("removing embeddings for deleted documents: %w", err)
 		}

@@ -217,7 +217,7 @@ func TestSimilarDocumentsBlockStoresHydratedMetadata(t *testing.T) {
 				Correspondent:    "Stadtwerke",
 				Tags:             []string{"utilities"},
 				Modified:         "2024-03-01T00:00:00+00:00",
-				Content:          "paperless text",
+				Content:          "amount due",
 			},
 		},
 	}
@@ -231,6 +231,24 @@ func TestSimilarDocumentsBlockStoresHydratedMetadata(t *testing.T) {
 	assert.Equal(t, "Filed bill", row.Title)
 	assert.Equal(t, "2024-03-01T00:00:00+00:00", row.Modified)
 	assert.Equal(t, []string{"utilities"}, decodeTags(row.Tags))
+
+	app.Client = hydratedDocumentClient{
+		mockPaperlessClient: &mockPaperlessClient{},
+		doc: Document{
+			ID:               11,
+			Title:            "Changed",
+			DocumentTypeName: "Letter",
+			Modified:         "2024-07-01T00:00:00Z",
+			Content:          "newer body",
+		},
+	}
+	app.similarDocumentsBlock(context.Background(), Document{
+		ID: 11, Title: "scan.pdf", Content: "older body", Modified: "2024-07-01T00:00:00Z",
+	}, "older body")
+	stale, err := store.Get(11)
+	require.NoError(t, err)
+	assert.Equal(t, "Letter", stale.DocumentType)
+	assert.Empty(t, stale.Modified)
 
 	require.NoError(t, store.Upsert(mustRow(t, Document{
 		ID: 8, Title: "Already filed", Content: "amount due", DocumentTypeName: "Invoice", Modified: "2024-01-01T00:00:00Z",

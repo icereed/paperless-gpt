@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+
+	"paperless-gpt/sanitize"
 )
 
 type similarDocsContextKey struct{}
@@ -58,6 +60,12 @@ func (app *App) similarDocumentsBlock(ctx context.Context, doc Document, content
 			return formatSimilarDocuments(matches)
 		}
 		if full.ID == doc.ID {
+			// The fetched document can already contain newer text. Keep its
+			// modification time only when that text is what was embedded.
+			// Otherwise leave the time unset so the next build re-embeds.
+			if embeddingPrefix(sanitize.Sanitize(full.Content)) != prefix {
+				full.Modified = ""
+			}
 			full.Content = content
 			doc = full
 		}

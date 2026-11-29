@@ -294,9 +294,9 @@ func (s shiftingCatalog) GetDocument(_ context.Context, id int) (Document, error
 	return doc, nil
 }
 
-func TestIndexBuildKeepsDocumentsSkippedByAShiftingPage(t *testing.T) {
+func TestIndexBuildIndexesDocumentsSkippedByAShiftingPage(t *testing.T) {
 	store := NewEmbeddingStore(openEmbeddingDB(t), "nomic")
-	require.NoError(t, store.Upsert(mustRow(t, Document{ID: 2, Content: "kept", Modified: "2024-01-02T00:00:00Z"}, []float32{0, 1, 0})))
+	require.NoError(t, store.Upsert(mustRow(t, Document{ID: 9, Content: "gone"}, []float32{0, 1, 0})))
 	app := &App{
 		Embedder:     &staticEmbedder{},
 		Embeddings:   store,
@@ -310,14 +310,18 @@ func TestIndexBuildKeepsDocumentsSkippedByAShiftingPage(t *testing.T) {
 		},
 		docs: map[int]Document{
 			1: {ID: 1, Content: "one", Modified: "2024-01-01T00:00:00Z"},
+			2: {ID: 2, Title: "Missed", Content: "kept", Modified: "2024-01-02T00:00:00Z"},
 			3: {ID: 3, Content: "three", Modified: "2024-01-03T00:00:00Z"},
 		},
 	}
 	require.NoError(t, app.indexDocuments(context.Background(), "build", catalog))
-	_, err := store.Get(2)
-	assert.NoError(t, err)
+	missed, err := store.Get(2)
+	require.NoError(t, err)
+	assert.Equal(t, "Missed", missed.Title)
 	_, err = store.Get(1)
 	assert.NoError(t, err)
 	_, err = store.Get(3)
 	assert.NoError(t, err)
+	_, err = store.Get(9)
+	assert.Error(t, err)
 }

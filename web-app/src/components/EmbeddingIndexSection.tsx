@@ -44,6 +44,7 @@ const EmbeddingIndexSection: React.FC = () => {
   const [loadError, setLoadError] = useState("");
   const [confirmRebuild, setConfirmRebuild] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pollEpoch, setPollEpoch] = useState(0);
   const statusToken = useRef(0);
 
   const applyStatus = (token: number, next: EmbeddingStatus) => {
@@ -95,7 +96,7 @@ const EmbeddingIndexSection: React.FC = () => {
       statusToken.current += 1;
       window.clearInterval(timer);
     };
-  }, [status.state]);
+  }, [status.state, pollEpoch]);
 
   const start = async (mode: "build" | "rebuild") => {
     const token = ++statusToken.current;
@@ -126,6 +127,9 @@ const EmbeddingIndexSection: React.FC = () => {
     } catch (error) {
       console.error("Failed to cancel embedding index:", error);
       setLoadError("Could not cancel the embedding index.");
+      // Cancel already moved the status token, and the job is still running.
+      // Restart polling so the next interval uses that token.
+      setPollEpoch((epoch) => epoch + 1);
     } finally {
       setBusy(false);
     }
