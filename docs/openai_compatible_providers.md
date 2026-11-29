@@ -111,10 +111,12 @@ server for Apple Silicon. It binds to loopback and rejects unknown `Host`
 headers by default, so to reach it from a container, start it on the Mac with
 an API key and `host.docker.internal` as a trusted host. Rapid-MLX reads the
 key from the `RAPID_MLX_API_KEY` environment variable, which keeps it out of
-the process arguments:
+the process arguments; generating it in the command also keeps it out of your
+shell history:
 
 ```bash
-export RAPID_MLX_API_KEY="<choose a key>"
+export RAPID_MLX_API_KEY="$(openssl rand -hex 32)"
+echo "$RAPID_MLX_API_KEY"   # copy this into OPENAI_API_KEY below
 rapid-mlx serve qwen3.5-4b-4bit --port 8000 --host 0.0.0.0 \
   --trusted-hosts localhost 127.0.0.1 host.docker.internal
 ```
