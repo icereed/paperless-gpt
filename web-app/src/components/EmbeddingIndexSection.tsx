@@ -127,11 +127,11 @@ const EmbeddingIndexSection: React.FC = () => {
     } catch (error) {
       console.error("Failed to cancel embedding index:", error);
       setLoadError("Could not cancel the embedding index.");
-      // Cancel already moved the status token, and the job is still running.
-      // Restart polling so the next interval uses that token.
-      setPollEpoch((epoch) => epoch + 1);
     } finally {
       setBusy(false);
+      // Cancel moved the status token. The job can still be running when the
+      // response arrives, so restart polling for that token on both paths.
+      setPollEpoch((epoch) => epoch + 1);
     }
   };
 
