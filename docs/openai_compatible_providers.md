@@ -104,6 +104,29 @@ OPENAI_API_KEY: "not-used"
 LLM_MODEL: "<any string; llama.cpp serves the model it was started with>"
 ```
 
+### Rapid-MLX
+
+[Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) is a local inference
+server for Apple Silicon. It binds to loopback and rejects unknown `Host`
+headers by default, so to reach it from a container, start it on the Mac with
+an API key and `host.docker.internal` as a trusted host:
+
+```bash
+rapid-mlx serve qwen3.5-4b-4bit --port 8000 --host 0.0.0.0 \
+  --api-key "$RAPID_MLX_API_KEY" \
+  --trusted-hosts localhost 127.0.0.1 host.docker.internal
+```
+
+```yaml
+LLM_PROVIDER: "openai"
+OPENAI_BASE_URL: "http://host.docker.internal:8000/v1"
+OPENAI_API_KEY: "<the same value as RAPID_MLX_API_KEY>"
+LLM_MODEL: "mlx-community/Qwen3.5-4B-MLX-4bit" # the id reported by /v1/models
+```
+
+Vision-capable models such as this one also work for LLM OCR with
+`VISION_LLM_PROVIDER=openai` and `VISION_LLM_MODEL` set to the same id.
+
 ### Azure OpenAI
 
 Azure is the one case with its own switch, because the URL layout and auth
