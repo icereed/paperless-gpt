@@ -165,8 +165,7 @@ type Settings struct {
 	OCR                     OCRDefaults      `json:"ocr"`
 	Workflows               []WorkflowConfig `json:"workflows,omitempty"`
 	// IgnoredTags are structural tags (an inbox, a review queue) left out of
-	// similar-document context and removed from the document when a suggestion
-	// is applied.
+	// suggestions and removed from the document when any suggestion is applied.
 	IgnoredTags []string `json:"ignored_tags,omitempty"`
 }
 

@@ -6,6 +6,7 @@ import PromptsEditor from './PromptsEditor';
 import CustomFieldsEditor from './CustomFieldsEditor';
 import PersistenceWarning from './PersistenceWarning';
 import EmbeddingIndexSection from './EmbeddingIndexSection';
+import IgnoredTagsSection from './IgnoredTagsSection';
 
 interface VersionInfo {
   version: string;
@@ -80,6 +81,8 @@ const Settings: React.FC = () => {
       <section aria-label="Custom fields">
         <CustomFieldsEditor />
       </section>
+
+      <IgnoredTagsSection />
 
       <EmbeddingIndexSection />
 

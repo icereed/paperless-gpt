@@ -81,6 +81,17 @@ func TestIgnoredTagsAreRemovedFromSuggestionsIncludingTagsAlreadyOnTheDocument(t
 	require.NoError(t, err)
 	assert.NotContains(t, suggestion.SuggestedTags, "inbox")
 	assert.Contains(t, suggestion.RemoveTags, "inbox")
+
+	titleOnly, err := app.generateSingleDocumentSuggestion(
+		context.Background(),
+		GenerateSuggestionsRequest{},
+		Document{ID: 7, Title: "scan", Content: "electric bill", Tags: []string{"inbox", "utilities"}},
+		suggestionGenerationContext{},
+		logrus.NewEntry(logrus.New()),
+	)
+	require.NoError(t, err)
+	assert.Contains(t, titleOnly.SuggestedTags, "inbox")
+	assert.Contains(t, titleOnly.RemoveTags, "inbox")
 }
 
 func TestNormalizeTagList(t *testing.T) {
@@ -176,6 +187,65 @@ func TestSuggestionPromptIncludesNeighborsFromTheStore(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.NotContains(t, emptyLLM.lastPrompt, "<similar_documents>")
+}
+
+type hydratedDocumentClient struct {
+	*mockPaperlessClient
+	doc Document
+	err error
+}
+
+func (c hydratedDocumentClient) GetDocument(context.Context, int) (Document, error) {
+	if c.err != nil {
+		return Document{}, c.err
+	}
+	return c.doc, nil
+}
+
+func TestSimilarDocumentsBlockStoresHydratedMetadata(t *testing.T) {
+	store := NewEmbeddingStore(openEmbeddingDB(t), "hydrate-model")
+	app := &App{
+		Embedder:     &staticEmbedder{},
+		Embeddings:   store,
+		similarLimit: 5,
+		Client: hydratedDocumentClient{
+			mockPaperlessClient: &mockPaperlessClient{},
+			doc: Document{
+				ID:               7,
+				Title:            "Filed bill",
+				DocumentTypeName: "Invoice",
+				Correspondent:    "Stadtwerke",
+				Tags:             []string{"utilities"},
+				Modified:         "2024-03-01T00:00:00+00:00",
+				Content:          "paperless text",
+			},
+		},
+	}
+	app.similarDocumentsBlock(context.Background(), Document{
+		ID: 7, Title: "scan.pdf", Content: "amount due", Modified: "submitted",
+	}, "amount due")
+	row, err := store.Get(7)
+	require.NoError(t, err)
+	assert.Equal(t, "Invoice", row.DocumentType)
+	assert.Equal(t, "Stadtwerke", row.Correspondent)
+	assert.Equal(t, "Filed bill", row.Title)
+	assert.Equal(t, "2024-03-01T00:00:00+00:00", row.Modified)
+	assert.Equal(t, []string{"utilities"}, decodeTags(row.Tags))
+
+	require.NoError(t, store.Upsert(mustRow(t, Document{
+		ID: 8, Title: "Already filed", Content: "amount due", DocumentTypeName: "Invoice", Modified: "2024-01-01T00:00:00Z",
+	}, []float32{1, 0, 0})))
+	app.Client = hydratedDocumentClient{
+		mockPaperlessClient: &mockPaperlessClient{},
+		err:                 errors.New("unavailable"),
+	}
+	app.similarDocumentsBlock(context.Background(), Document{
+		ID: 8, Title: "scan.pdf", Content: "amount due", Modified: "2024-06-01T00:00:00Z",
+	}, "amount due")
+	kept, err := store.Get(8)
+	require.NoError(t, err)
+	assert.Equal(t, "Invoice", kept.DocumentType)
+	assert.Equal(t, "2024-01-01T00:00:00Z", kept.Modified)
 }
 
 func TestEmbedderErrorDoesNotFailSuggestion(t *testing.T) {

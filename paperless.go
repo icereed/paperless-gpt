@@ -613,8 +613,44 @@ func (client *PaperlessClient) DocumentCount(ctx context.Context) (int, error) {
 	return documentsResponse.Count, nil
 }
 
-// ListDocumentStubs pages documents as id plus modified time, ordered by id
-// so pages do not overlap while the archive changes.
+// ListDocumentIDs returns every document id visible in one response.
+// ok is false when paperless-ngx did not include that id list. Callers must
+// not treat a later page scan as proof that a missing id was deleted.
+func (client *PaperlessClient) ListDocumentIDs(ctx context.Context) ([]int, bool, error) {
+	resp, err := client.Do(ctx, "GET", "api/documents/?fields=id&ordering=id&page_size=1", nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("HTTP request failed in ListDocumentIDs: %w", err)
+	}
+	defer resp.Body.Close()
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to read response body: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("error listing document ids: status=%d, body=%s", resp.StatusCode, string(bodyBytes))
+	}
+	var payload struct {
+		Count int             `json:"count"`
+		All   json.RawMessage `json:"all"`
+	}
+	if err := json.Unmarshal(bodyBytes, &payload); err != nil {
+		return nil, false, fmt.Errorf("failed to parse JSON response: %w", err)
+	}
+	if len(payload.All) == 0 || string(payload.All) == "null" {
+		if payload.Count == 0 {
+			return []int{}, true, nil
+		}
+		return nil, false, nil
+	}
+	var ids []int
+	if err := json.Unmarshal(payload.All, &ids); err != nil {
+		return nil, false, fmt.Errorf("failed to parse document ids: %w", err)
+	}
+	return ids, true, nil
+}
+
+// ListDocumentStubs pages documents as id plus modified time.
+// Numbered pages are not a stable set: a deletion can shift later pages.
 func (client *PaperlessClient) ListDocumentStubs(ctx context.Context, page, pageSize int) ([]DocumentStub, int, error) {
 	if page < 1 {
 		page = 1

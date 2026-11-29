@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/bd5d38b9-9309-40b9-93ca-918dfa4f3fd4
    - **Docling Server**: Self-hosted OCR and document conversion service
 
 4. **Automatic Title, Tag & Created Date Generation**  
-   No more guesswork. Let the AI do the naming and categorizing. You can easily review suggestions and refine them if needed. With an embedding model configured, Settings can index the archive so those suggestions also see the tags, correspondents, and document types of similar documents. Structural tags such as an inbox can be left out of that context, and removed from the document when a suggestion is applied, from the same page. → [Similar documents](docs/similar_documents.md)
+   No more guesswork. Let the AI do the naming and categorizing. You can easily review suggestions and refine them if needed. With an embedding model configured, Settings can index the archive so those suggestions also see the tags, correspondents, and document types of similar documents. Structural tags such as an inbox can be removed whenever a suggestion is applied, including from that similar-document context. → [Similar documents](docs/similar_documents.md)
 
 5. **Supports reasoning models in Ollama**  
    Greatly enhance accuracy by using a reasoning model like `qwen3:8b`. The perfect tradeoff between privacy and performance! Of course, if you got enough GPUs or NPUs, a bigger model will enhance the experience.

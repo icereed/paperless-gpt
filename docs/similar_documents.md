@@ -24,8 +24,10 @@ The page shows how many documents are in the local index and how many paperless-
 
 Until at least one other document is indexed, suggestion prompts are unchanged. Documents paperless-gpt processes later are added to the index as they are suggested, so the archive stays current between builds.
 
-## Tags to leave out
+## Tags to remove when processing
 
-Settings has a field, **Tags to leave out of suggestions**, for structural tags such as an inbox or an AI-review queue. It searches the tags already in paperless-ngx, the same way suggestion review does, and a name that is not in that list can still be added. Those tags are omitted from the similar-document block, including documents already indexed, and they are dropped when the model suggests them. Applying a suggestion removes them from the document, including a tag that was already on it, so the list can mark work that is still in progress. Saving an empty field leaves every tag in play. The list is stored in `config/settings.json` and takes effect on the next suggestion, without a restart or a rebuild.
+Settings has its own field, **Tags to remove when processing**, for structural tags such as an inbox or an AI-review queue. It is not part of the embedding index. It searches the tags already in paperless-ngx, the same way suggestion review does, and a name that is not in that list can still be added.
+
+Listed tags are left out of suggestions and out of the similar-document block. Applying any suggestion removes them from the document, including a tag that was already on it and including a suggestion that does not generate tags. Saving an empty field leaves every tag in play. The list is stored in `config/settings.json` and takes effect on the next suggestion, without a restart or a rebuild. The index keeps the full tag list, so clearing an entry does not require rebuilding.
 
 The index is one row per document in paperless-gpt's SQLite database (`db/modification_history.db`). Mount a volume for `db/` if you run in Docker, or the index is lost when the container is recreated.

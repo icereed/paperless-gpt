@@ -20,6 +20,14 @@ func (f fakeCatalog) DocumentCount(context.Context) (int, error) {
 	return len(f.stubs), nil
 }
 
+func (f fakeCatalog) ListDocumentIDs(context.Context) ([]int, bool, error) {
+	ids := make([]int, len(f.stubs))
+	for i, stub := range f.stubs {
+		ids[i] = stub.ID
+	}
+	return ids, true, nil
+}
+
 func (f fakeCatalog) ListDocumentStubs(_ context.Context, page, pageSize int) ([]DocumentStub, int, error) {
 	if page < 1 {
 		page = 1
@@ -160,7 +168,7 @@ func TestDocumentCountAndStubs(t *testing.T) {
 	env.setMockResponse("/api/documents/", func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("fields") {
 		case "id":
-			_, _ = w.Write([]byte(`{"count":2,"results":[{"id":1}]}`))
+			_, _ = w.Write([]byte(`{"count":2,"all":[1,2],"results":[{"id":1}]}`))
 		case "id,modified":
 			assert.Equal(t, "id", r.URL.Query().Get("ordering"))
 			assert.Equal(t, "1", r.URL.Query().Get("page"))
@@ -173,6 +181,11 @@ func TestDocumentCountAndStubs(t *testing.T) {
 	count, err := env.client.DocumentCount(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
+
+	ids, ok, err := env.client.ListDocumentIDs(context.Background())
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, []int{1, 2}, ids)
 
 	stubs, total, err := env.client.ListDocumentStubs(context.Background(), 1, 100)
 	require.NoError(t, err)
@@ -220,6 +233,10 @@ func (c catalogClient) DocumentCount(ctx context.Context) (int, error) {
 	return c.catalog.DocumentCount(ctx)
 }
 
+func (c catalogClient) ListDocumentIDs(ctx context.Context) ([]int, bool, error) {
+	return c.catalog.ListDocumentIDs(ctx)
+}
+
 func (c catalogClient) ListDocumentStubs(ctx context.Context, page, pageSize int) ([]DocumentStub, int, error) {
 	return c.catalog.ListDocumentStubs(ctx, page, pageSize)
 }
@@ -245,3 +262,62 @@ func (b *blockingEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, 
 }
 
 func (b *blockingEmbedder) Model() string { return "nomic" }
+
+// shiftingCatalog's second page skips an id that still exists. The id snapshot
+// is the source of truth for deletion.
+type shiftingCatalog struct {
+	ids   []int
+	pages [][]DocumentStub
+	docs  map[int]Document
+}
+
+func (s shiftingCatalog) DocumentCount(context.Context) (int, error) {
+	return len(s.ids), nil
+}
+
+func (s shiftingCatalog) ListDocumentIDs(context.Context) ([]int, bool, error) {
+	return append([]int(nil), s.ids...), true, nil
+}
+
+func (s shiftingCatalog) ListDocumentStubs(_ context.Context, page, _ int) ([]DocumentStub, int, error) {
+	if page < 1 || page > len(s.pages) {
+		return nil, len(s.ids), nil
+	}
+	return s.pages[page-1], len(s.ids), nil
+}
+
+func (s shiftingCatalog) GetDocument(_ context.Context, id int) (Document, error) {
+	doc, ok := s.docs[id]
+	if !ok {
+		return Document{}, ErrDocumentNotFound
+	}
+	return doc, nil
+}
+
+func TestIndexBuildKeepsDocumentsSkippedByAShiftingPage(t *testing.T) {
+	store := NewEmbeddingStore(openEmbeddingDB(t), "nomic")
+	require.NoError(t, store.Upsert(mustRow(t, Document{ID: 2, Content: "kept", Modified: "2024-01-02T00:00:00Z"}, []float32{0, 1, 0})))
+	app := &App{
+		Embedder:     &staticEmbedder{},
+		Embeddings:   store,
+		embeddingJob: &embeddingJob{},
+	}
+	catalog := shiftingCatalog{
+		ids: []int{1, 2, 3},
+		pages: [][]DocumentStub{
+			{{ID: 1, Modified: "2024-01-01T00:00:00Z"}},
+			{{ID: 3, Modified: "2024-01-03T00:00:00Z"}},
+		},
+		docs: map[int]Document{
+			1: {ID: 1, Content: "one", Modified: "2024-01-01T00:00:00Z"},
+			3: {ID: 3, Content: "three", Modified: "2024-01-03T00:00:00Z"},
+		},
+	}
+	require.NoError(t, app.indexDocuments(context.Background(), "build", catalog))
+	_, err := store.Get(2)
+	assert.NoError(t, err)
+	_, err = store.Get(1)
+	assert.NoError(t, err)
+	_, err = store.Get(3)
+	assert.NoError(t, err)
+}

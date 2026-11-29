@@ -19,6 +19,9 @@ var (
 // documentCatalog is the slice of the paperless-ngx API the index job needs.
 type documentCatalog interface {
 	DocumentCount(ctx context.Context) (int, error)
+	// ListDocumentIDs is one stable snapshot. ok is false when the server did
+	// not provide it; the scan must not delete embeddings in that case.
+	ListDocumentIDs(ctx context.Context) (ids []int, ok bool, err error)
 	ListDocumentStubs(ctx context.Context, page, pageSize int) ([]DocumentStub, int, error)
 	GetDocument(ctx context.Context, documentID int) (Document, error)
 }
@@ -168,7 +171,22 @@ func (app *App) indexDocuments(ctx context.Context, mode string, catalog documen
 			return fmt.Errorf("clearing the embedding index: %w", err)
 		}
 	}
-	seen := map[int]struct{}{}
+	// Numbered pages can skip an id if the archive changes mid-scan. Deletion
+	// uses the id snapshot from the start of the job, not the pages visited.
+	ids, snapshotOK, err := catalog.ListDocumentIDs(ctx)
+	if err != nil {
+		return fmt.Errorf("listing document ids: %w", err)
+	}
+	keep := make(map[int]struct{}, len(ids))
+	for _, id := range ids {
+		keep[id] = struct{}{}
+	}
+	if snapshotOK {
+		app.embeddingJob.update(func(status *EmbeddingStatus) { status.Available = len(ids) })
+	} else {
+		log.Warn("Paperless-ngx did not return a document id snapshot; embeddings for deleted documents will be kept")
+	}
+	done := map[int]struct{}{}
 	scanned := 0
 	total := 0
 	for page := 1; ; page++ {
@@ -179,7 +197,7 @@ func (app *App) indexDocuments(ctx context.Context, mode string, catalog documen
 		if err != nil {
 			return fmt.Errorf("listing documents: %w", err)
 		}
-		if page == 1 {
+		if page == 1 && !snapshotOK {
 			total = count
 			app.embeddingJob.update(func(status *EmbeddingStatus) { status.Available = count })
 		}
@@ -190,22 +208,35 @@ func (app *App) indexDocuments(ctx context.Context, mode string, catalog documen
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			seen[stub.ID] = struct{}{}
+			if snapshotOK {
+				if _, wanted := keep[stub.ID]; !wanted {
+					continue
+				}
+				if _, already := done[stub.ID]; already {
+					continue
+				}
+			}
+			done[stub.ID] = struct{}{}
 			app.embeddingJob.update(func(status *EmbeddingStatus) { status.CurrentDocumentID = stub.ID })
 			if err := app.indexOneDocument(ctx, mode, catalog, stub); err != nil {
 				return err
 			}
 		}
+		if snapshotOK && len(done) >= len(keep) {
+			break
+		}
 		scanned += len(stubs)
-		if total > 0 && scanned >= total {
+		if !snapshotOK && total > 0 && scanned >= total {
 			break
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := app.Embeddings.DeleteMissing(seen); err != nil {
-		return fmt.Errorf("removing embeddings for deleted documents: %w", err)
+	if snapshotOK {
+		if err := app.Embeddings.DeleteMissing(keep); err != nil {
+			return fmt.Errorf("removing embeddings for deleted documents: %w", err)
+		}
 	}
 	return nil
 }

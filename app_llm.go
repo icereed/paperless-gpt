@@ -915,11 +915,9 @@ func (app *App) generateSingleDocumentSuggestion(ctx context.Context, suggestion
 	}
 
 	suggestion.RemoveTags, suggestion.AddTags = handoverTags(app.autoTagComplete, suggestionRequest.IsAutoProcessing, suggestionRequest.TriggerTag, suggestionRequest.Workflow)
-	if suggestionRequest.GenerateTags {
-		// Workflow tags come off when the suggestion is applied, including
-		// when the suggested list is empty and would not replace the tags.
-		suggestion.RemoveTags = mergeTagNames(suggestion.RemoveTags, ignoredTagsPresent(doc.Tags))
-	}
+	// Ignored tags come off when any suggestion is applied, including a
+	// title-only suggestion that leaves the tag list otherwise unchanged.
+	suggestion.RemoveTags = mergeTagNames(suggestion.RemoveTags, ignoredTagsPresent(doc.Tags))
 	if len(suggestion.AddTags) > 0 {
 		docLogger.Debugf("Adding completion tags %v", suggestion.AddTags)
 	}

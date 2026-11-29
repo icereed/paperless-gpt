@@ -101,24 +101,35 @@ func (s *EmbeddingStore) Upsert(row DocumentEmbedding) error {
 
 // UpdateMetadata refreshes the names shown in prompts without embedding again.
 // A missing row is left missing: there is no vector to attach the names to.
+// Modified is advanced only when the stored vector still matches the text.
+// A different text clears the vector so the next build embeds it again.
 func (s *EmbeddingStore) UpdateMetadata(doc Document) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tags, err := json.Marshal(removeIgnoredTags(doc.Tags))
+	row, err := s.getLocked(doc.ID)
 	if err != nil {
 		return err
 	}
+	text := sanitize.Sanitize(doc.Content)
+	prefix := embeddingPrefix(text)
+	updates := map[string]any{
+		"title":         doc.Title,
+		"correspondent": doc.Correspondent,
+		"document_type": doc.DocumentTypeName,
+		"tags":          encodeTags(doc.Tags),
+		"excerpt":       embeddingExcerpt(text),
+		"updated_at":    time.Now(),
+	}
+	if prefix != "" && hashEmbeddingText(prefix) == row.ContentHash && row.Dimensions > 0 {
+		updates["modified"] = doc.Modified
+	} else {
+		updates["vector"] = []byte{}
+		updates["dimensions"] = 0
+		updates["content_hash"] = ""
+	}
 	res := s.db.Model(&DocumentEmbedding{}).
 		Where("document_id = ? AND model = ?", doc.ID, s.model).
-		Updates(map[string]any{
-			"title":         doc.Title,
-			"correspondent": doc.Correspondent,
-			"document_type": doc.DocumentTypeName,
-			"tags":          string(tags),
-			"excerpt":       embeddingExcerpt(sanitize.Sanitize(doc.Content)),
-			"modified":      doc.Modified,
-			"updated_at":    time.Now(),
-		})
+		Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -327,7 +338,7 @@ func embeddingRowFromDocument(doc Document, vector []float32) (DocumentEmbedding
 		Title:         doc.Title,
 		Correspondent: doc.Correspondent,
 		DocumentType:  doc.DocumentTypeName,
-		Tags:          encodeTags(removeIgnoredTags(doc.Tags)),
+		Tags:          encodeTags(doc.Tags),
 		Excerpt:       embeddingExcerpt(doc.Content),
 	}, nil
 }

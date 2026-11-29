@@ -1,8 +1,6 @@
 import { ArrowPathIcon } from "@heroicons/react/24/outline";
 import axios from "axios";
-import React, { useEffect, useState } from "react";
-import { ReactTags } from "react-tag-autocomplete";
-import { TagOption } from "../DocumentProcessor";
+import React, { useEffect, useRef, useState } from "react";
 import Button from "./ui/Button";
 import ConfirmDialog from "./ui/ConfirmDialog";
 
@@ -46,63 +44,27 @@ const EmbeddingIndexSection: React.FC = () => {
   const [loadError, setLoadError] = useState("");
   const [confirmRebuild, setConfirmRebuild] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [ignoredTags, setIgnoredTags] = useState<string[]>([]);
-  const [availableTags, setAvailableTags] = useState<TagOption[]>([]);
-  const [savingTags, setSavingTags] = useState(false);
-  const [tagsMessage, setTagsMessage] = useState<string | null>(null);
-  const [tagsError, setTagsError] = useState<string | null>(null);
+  const statusToken = useRef(0);
 
-  const applyStatus = (next: EmbeddingStatus) => {
+  const applyStatus = (token: number, next: EmbeddingStatus) => {
+    if (token !== statusToken.current) return;
     setStatus(next);
     setLoadError("");
   };
 
   useEffect(() => {
+    const token = statusToken.current;
     let cancelled = false;
     axios
       .get<EmbeddingStatus>("./api/embeddings")
       .then((response) => {
-        if (!cancelled) applyStatus(response.data);
+        if (!cancelled) applyStatus(token, response.data);
       })
       .catch((error: unknown) => {
         console.error("Failed to load embedding index status:", error);
-        if (!cancelled) setLoadError("Could not load the embedding index status.");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    axios
-      .get("./api/settings")
-      .then((response) => {
-        if (cancelled) return;
-        const tags = response.data?.settings?.ignored_tags;
-        setIgnoredTags(Array.isArray(tags) ? tags.filter((tag) => typeof tag === "string") : []);
-      })
-      .catch((error: unknown) => {
-        console.error("Failed to load ignored tags:", error);
-        if (!cancelled) setTagsError("Could not load the tags to leave out.");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    axios
-      .get<Record<string, number>>("./api/tags")
-      .then((response) => {
-        if (cancelled) return;
-        setAvailableTags(
-          Object.keys(response.data || {}).map((tag) => ({ id: tag, name: tag }))
-        );
-      })
-      .catch((error: unknown) => {
-        console.error("Failed to load tags:", error);
+        if (!cancelled && token === statusToken.current) {
+          setLoadError("Could not load the embedding index status.");
+        }
       });
     return () => {
       cancelled = true;
@@ -111,23 +73,37 @@ const EmbeddingIndexSection: React.FC = () => {
 
   useEffect(() => {
     if (status.state !== "running") return;
+    const tokenAtStart = statusToken.current;
+    let cancelled = false;
+    let latest = 0;
+    let applied = 0;
     const timer = window.setInterval(() => {
+      const seq = ++latest;
       axios
         .get<EmbeddingStatus>("./api/embeddings")
-        .then((response) => applyStatus(response.data))
+        .then((response) => {
+          if (cancelled || statusToken.current !== tokenAtStart || seq < applied) return;
+          applied = seq;
+          applyStatus(tokenAtStart, response.data);
+        })
         .catch((error: unknown) => {
           console.error("Failed to load embedding index status:", error);
         });
     }, 2000);
-    return () => window.clearInterval(timer);
+    return () => {
+      cancelled = true;
+      statusToken.current += 1;
+      window.clearInterval(timer);
+    };
   }, [status.state]);
 
   const start = async (mode: "build" | "rebuild") => {
+    const token = ++statusToken.current;
     setBusy(true);
     setLoadError("");
     try {
       const response = await axios.post<EmbeddingStatus>(`./api/embeddings/${mode}`);
-      setStatus(response.data);
+      applyStatus(token, response.data);
     } catch (error) {
       if (axios.isAxiosError(error)) {
         const message = error.response?.data?.error;
@@ -141,31 +117,12 @@ const EmbeddingIndexSection: React.FC = () => {
     }
   };
 
-  const saveIgnoredTags = () => {
-    setSavingTags(true);
-    setTagsError(null);
-    setTagsMessage(null);
-    axios
-      .get("./api/settings")
-      .then((response) => {
-        const current = response.data?.settings ?? {};
-        return axios.post("./api/settings", { ...current, ignored_tags: ignoredTags });
-      })
-      .then(() => {
-        setTagsMessage(ignoredTags.length === 0 ? "No tags are left out." : "Saved.");
-      })
-      .catch((error: unknown) => {
-        console.error("Failed to save ignored tags:", error);
-        setTagsError("Could not save the tags to leave out.");
-      })
-      .finally(() => setSavingTags(false));
-  };
-
   const cancel = async () => {
+    const token = ++statusToken.current;
     setBusy(true);
     try {
       const response = await axios.post<EmbeddingStatus>("./api/embeddings/cancel");
-      setStatus(response.data);
+      applyStatus(token, response.data);
     } catch (error) {
       console.error("Failed to cancel embedding index:", error);
       setLoadError("Could not cancel the embedding index.");
@@ -194,70 +151,6 @@ const EmbeddingIndexSection: React.FC = () => {
         after setting <code className="text-ink">EMBEDDING_PROVIDER</code> and{" "}
         <code className="text-ink">EMBEDDING_MODEL</code>.
       </p>
-
-      <div className="mt-4 max-w-prose">
-        <p className="text-sm font-medium">Tags to leave out of suggestions</p>
-        <p className="mt-1 text-sm text-muted">
-          Inbox and review tags are left out of similar documents and are not suggested. Applying a
-          suggestion removes them from the document, so they can mark work that is still in progress.
-          Search the tags in paperless-ngx, or type a name that is not listed.
-        </p>
-        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-start">
-          <div className="min-w-0 flex-1">
-            <ReactTags
-              selected={ignoredTags.map((tag, index) => ({
-                id: index.toString(),
-                name: tag,
-                label: tag,
-                value: index.toString(),
-              }))}
-              suggestions={availableTags
-                .filter(
-                  (tag) =>
-                    !ignoredTags.some((selected) => selected.toLowerCase() === tag.name.toLowerCase())
-                )
-                .sort((a, b) => a.name.localeCompare(b.name))
-                .map((tag) => ({
-                  id: tag.id,
-                  name: tag.name,
-                  label: tag.name,
-                  value: tag.id,
-                }))}
-              onAdd={(tag) => {
-                const name = String(tag.label).trim();
-                if (!name) return;
-                setIgnoredTags((current) =>
-                  current.some((item) => item.toLowerCase() === name.toLowerCase())
-                    ? current
-                    : [...current, name]
-                );
-                setTagsMessage(null);
-              }}
-              onDelete={(index) => {
-                setIgnoredTags((current) => current.filter((_, item) => item !== index));
-                setTagsMessage(null);
-              }}
-              allowNew
-              placeholderText="Add a tag"
-              labelText="Tags to leave out of suggestions"
-              isDisabled={savingTags}
-            />
-          </div>
-          <Button variant="secondary" loading={savingTags} onClick={saveIgnoredTags}>
-            Save
-          </Button>
-        </div>
-        {tagsMessage && (
-          <p className="mt-2 text-sm text-muted" role="status">
-            {tagsMessage}
-          </p>
-        )}
-        {tagsError && (
-          <p className="mt-2 text-sm text-neg" role="alert">
-            {tagsError}
-          </p>
-        )}
-      </div>
 
       {!status.enabled && (
         <p className="mt-4 text-sm text-muted">

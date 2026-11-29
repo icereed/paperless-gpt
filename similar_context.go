@@ -48,6 +48,20 @@ func (app *App) similarDocumentsBlock(ctx context.Context, doc Document, content
 		log.WithField("document_id", doc.ID).Warnf("Similar-document lookup skipped: %v", err)
 		return ""
 	}
+	// Search results omit the document type. Store metadata from the full
+	// document so the modification time matches a row whose type is known.
+	// A failed fetch skips the write rather than freezing an empty type.
+	if app.Client != nil && doc.ID > 0 {
+		full, fetchErr := app.Client.GetDocument(ctx, doc.ID)
+		if fetchErr != nil {
+			log.WithField("document_id", doc.ID).Warnf("Similar-document metadata was not stored: %v", fetchErr)
+			return formatSimilarDocuments(matches)
+		}
+		if full.ID == doc.ID {
+			full.Content = content
+			doc = full
+		}
+	}
 	row, err := embeddingRowFromDocument(doc, vector)
 	if err != nil {
 		log.WithField("document_id", doc.ID).Warnf("Similar-document index skipped: %v", err)

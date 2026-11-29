@@ -109,23 +109,50 @@ func TestUpdateMetadataLeavesVector(t *testing.T) {
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
 
-func TestIgnoredTagsAreNotStoredWithEmbeddings(t *testing.T) {
-	withIgnoredTags(t, []string{"Inbox"})
+func TestUpdateMetadataInvalidatesAStaleVector(t *testing.T) {
 	db := openEmbeddingDB(t)
 	store := NewEmbeddingStore(db, "nomic")
 	require.NoError(t, store.Upsert(mustRow(t, Document{
-		ID: 4, Content: "invoice body", Tags: []string{"Inbox", "utilities"},
+		ID: 8, Content: "invoice body", Modified: "2024-01-01T00:00:00Z",
+	}, []float32{1, 0})))
+
+	err := store.UpdateMetadata(Document{
+		ID: 8, Title: "Rewritten", Content: "a different document", Modified: "2024-06-01T00:00:00Z",
+	})
+	require.NoError(t, err)
+	after, err := store.Get(8)
+	require.NoError(t, err)
+	assert.Equal(t, "Rewritten", after.Title)
+	assert.Equal(t, "2024-01-01T00:00:00Z", after.Modified)
+	assert.Empty(t, after.ContentHash)
+	assert.Equal(t, 0, after.Dimensions)
+}
+
+func TestStoredTagsFollowTheCurrentExclusionList(t *testing.T) {
+	db := openEmbeddingDB(t)
+	store := NewEmbeddingStore(db, "nomic")
+	require.NoError(t, store.Upsert(mustRow(t, Document{
+		ID: 4, Title: "Bill", Content: "invoice body", Tags: []string{"Inbox", "utilities"},
 	}, []float32{1, 0})))
 	row, err := store.Get(4)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"utilities"}, decodeTags(row.Tags))
+	assert.Equal(t, []string{"Inbox", "utilities"}, decodeTags(row.Tags))
 
-	require.NoError(t, store.UpdateMetadata(Document{
-		ID: 4, Content: "invoice body", Tags: []string{"inbox", "taxes"},
-	}))
-	row, err = store.Get(4)
+	withIgnoredTags(t, []string{"Inbox"})
+	matches, err := store.Similar([]float32{1, 0}, 0, 5)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"taxes"}, decodeTags(row.Tags))
+	omitted := formatSimilarDocuments(matches)
+	assert.NotContains(t, omitted, "Inbox")
+	assert.Contains(t, omitted, "utilities")
+
+	settingsMutex.Lock()
+	settings.IgnoredTags = nil
+	settingsMutex.Unlock()
+	matches, err = store.Similar([]float32{1, 0}, 0, 5)
+	require.NoError(t, err)
+	restored := formatSimilarDocuments(matches)
+	assert.Contains(t, restored, "Inbox")
+	assert.Contains(t, restored, "utilities")
 }
 
 func mustRow(t *testing.T, doc Document, vector []float32) DocumentEmbedding {
