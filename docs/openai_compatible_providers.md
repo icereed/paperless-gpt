@@ -109,11 +109,13 @@ LLM_MODEL: "<any string; llama.cpp serves the model it was started with>"
 [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) is a local inference
 server for Apple Silicon. It binds to loopback and rejects unknown `Host`
 headers by default, so to reach it from a container, start it on the Mac with
-an API key and `host.docker.internal` as a trusted host:
+an API key and `host.docker.internal` as a trusted host. Rapid-MLX reads the
+key from the `RAPID_MLX_API_KEY` environment variable, which keeps it out of
+the process arguments:
 
 ```bash
+export RAPID_MLX_API_KEY="<choose a key>"
 rapid-mlx serve qwen3.5-4b-4bit --port 8000 --host 0.0.0.0 \
-  --api-key "$RAPID_MLX_API_KEY" \
   --trusted-hosts localhost 127.0.0.1 host.docker.internal
 ```
 
