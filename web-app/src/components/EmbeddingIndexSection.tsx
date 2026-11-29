@@ -50,7 +50,6 @@ const EmbeddingIndexSection: React.FC = () => {
   const applyStatus = (token: number, next: EmbeddingStatus) => {
     if (token !== statusToken.current) return;
     setStatus(next);
-    setLoadError("");
   };
 
   useEffect(() => {
@@ -121,6 +120,7 @@ const EmbeddingIndexSection: React.FC = () => {
   const cancel = async () => {
     const token = ++statusToken.current;
     setBusy(true);
+    setLoadError("");
     try {
       const response = await axios.post<EmbeddingStatus>("./api/embeddings/cancel");
       applyStatus(token, response.data);
