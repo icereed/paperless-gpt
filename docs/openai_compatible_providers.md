@@ -119,6 +119,31 @@ LLM_MODEL: "<your deployment name>"
 
 Note that `LLM_MODEL` is the **deployment** name, not the base model name.
 
+### AssetFeed (OCR only)
+
+[AssetFeed](https://assetfeed.com/models/ocr) has an OCR model on an OpenAI-format
+`/chat/completions` endpoint. It returns the text in the images and has no text
+chat model, so use it for the vision/OCR side only and keep `LLM_PROVIDER` on
+another provider. `OPENAI_BASE_URL` and `OPENAI_API_KEY` are shared by every
+`openai` provider setting, so `LLM_PROVIDER=openai` would send the text requests
+to AssetFeed as well.
+
+```yaml
+OCR_PROVIDER: "llm"
+VISION_LLM_PROVIDER: "openai"
+VISION_LLM_MODEL: "assetfeed/assetfeed-ocr-v1"
+OPENAI_BASE_URL: "https://api.assetfeed.com/api/v1/models"
+OPENAI_API_KEY: "<your AssetFeed API key>"
+
+# the text LLM comes from another provider, for example:
+LLM_PROVIDER: "ollama"
+LLM_MODEL: "<your text model>"
+OLLAMA_HOST: "http://host.docker.internal:11434"
+```
+
+Each request carries one image of up to 15 MB (png, jpeg, webp or gif). API
+keys are at <https://assetfeed.com/api-keys>.
+
 ### Other services
 
 Anything else that documents an "OpenAI-compatible endpoint" — Groq, Together,
