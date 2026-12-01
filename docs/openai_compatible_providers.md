@@ -126,7 +126,7 @@ Note that `LLM_MODEL` is the **deployment** name, not the base model name.
 chat model, so use it for the vision/OCR side only and keep `LLM_PROVIDER` on
 another provider. `OPENAI_BASE_URL` and `OPENAI_API_KEY` are shared by every
 `openai` provider setting, so `LLM_PROVIDER=openai` would send the text requests
-to AssetFeed as well.
+to AssetFeed as well, and title, tag and correspondent requests would fail.
 
 ```yaml
 OCR_PROVIDER: "llm"
@@ -141,8 +141,7 @@ LLM_MODEL: "<your text model>"
 OLLAMA_HOST: "http://host.docker.internal:11434"
 ```
 
-Each request carries one image of up to 15 MB (png, jpeg, webp or gif). API
-keys are at <https://assetfeed.com/api-keys>.
+Each request carries one image of up to 15 MiB. API keys are at <https://assetfeed.com/api-keys>.
 
 ### Other services
 
