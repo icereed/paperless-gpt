@@ -141,7 +141,10 @@ LLM_MODEL: "<your text model>"
 OLLAMA_HOST: "http://host.docker.internal:11434"
 ```
 
-Each request carries one image of up to 15 MiB. API keys are at <https://assetfeed.com/api-keys>.
+Each request carries one image of up to 15 MB. AssetFeed ignores the prompt
+text, so custom instructions in `ocr_prompt.tmpl` do not change its output.
+Requests made with free-plan credits fall under the
+[inference data policy](https://assetfeed.com/inference-data-policy). API keys are at <https://assetfeed.com/api-keys>.
 
 ### Other services
 
