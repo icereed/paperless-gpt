@@ -490,8 +490,8 @@ func (p *MinerUProvider) uploadTaskFile(ctx context.Context, task *mineruTask, c
 // other 4xx (task_not_found, 401, 403) fails at once, as polling again cannot help.
 func (p *MinerUProvider) waitForTask(ctx context.Context, taskID string) (resultURL string, err error) {
 	target := p.baseURL + "/v1/tasks/" + url.PathEscape(taskID)
-	// settled is set once the server reported a terminal (or unknown) task
-	// status or rejected the poll outright; a cancel would be pointless then.
+	// settled is set once the server reported a known terminal task status
+	// or rejected the poll outright; a cancel would be pointless then.
 	settled := false
 	defer func() {
 		if err != nil && !settled {
@@ -522,12 +522,8 @@ func (p *MinerUProvider) waitForTask(ctx context.Context, taskID string) (result
 			}
 			switch task.Status {
 			case "waiting-file", "pending", "running":
-			default:
-				settled = true
-			}
-			switch task.Status {
-			case "waiting-file", "pending", "running":
 			case "completed":
+				settled = true
 				if len(task.Files) == 0 {
 					return "", fmt.Errorf("mineru poll: task %s completed without files", taskID)
 				}
@@ -540,6 +536,7 @@ func (p *MinerUProvider) waitForTask(ctx context.Context, taskID string) (result
 				}
 				return f.ResultURL, nil
 			case "failed", "canceled", "partial":
+				settled = true
 				msg := fmt.Sprintf("mineru task %s: status %q", taskID, task.Status)
 				if len(task.Files) > 0 {
 					msg += fmt.Sprintf(" (file status %q%s)", task.Files[0].Status, errSuffix(task.Files[0].Error))
@@ -547,6 +544,8 @@ func (p *MinerUProvider) waitForTask(ctx context.Context, taskID string) (result
 				msg += errSuffix(task.Error)
 				return "", errors.New(msg)
 			default:
+				// Not a status this client knows, so the task may still be
+				// running: leave settled false so it is cancelled.
 				return "", fmt.Errorf("mineru task %s: unexpected status %q%s", taskID, task.Status, errSuffix(task.Error))
 			}
 		}

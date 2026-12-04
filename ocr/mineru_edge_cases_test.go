@@ -51,10 +51,18 @@ func TestMinerU_TolerantBlockDecoding(t *testing.T) {
 
 func TestMinerU_UnexpectedTaskStatus(t *testing.T) {
 	for _, body := range []string{`{}`, `{"status":"weird"}`} {
-		polls := 0
+		polls, cancels := 0, 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			polls++
-			_, _ = io.WriteString(w, body)
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/tasks/task_1":
+				polls++
+				_, _ = io.WriteString(w, body)
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/tasks/task_1/cancel":
+				cancels++
+				_, _ = io.WriteString(w, `{"task_id":"task_1","status":"canceled"}`)
+			default:
+				http.NotFound(w, r)
+			}
 		}))
 		p, err := newMinerUProvider(Config{MinerUURL: srv.URL, MinerUTimeout: 30})
 		require.NoError(t, err)
@@ -64,6 +72,7 @@ func TestMinerU_UnexpectedTaskStatus(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unexpected status")
 		assert.Equal(t, 1, polls)
+		assert.Equal(t, 1, cancels, "a task with an unknown or missing status is cancelled")
 	}
 }
 

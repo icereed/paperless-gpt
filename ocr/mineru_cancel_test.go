@@ -87,7 +87,7 @@ func TestMinerU_CancelsTaskAfterRepeatedPollFailures(t *testing.T) {
 }
 
 func TestMinerU_NoCancelForSettledTask(t *testing.T) {
-	for _, st := range []string{"completed", "failed", "canceled", "partial", "bogus"} {
+	for _, st := range []string{"completed", "failed", "canceled", "partial"} {
 		t.Run(st, func(t *testing.T) {
 			f := newFakeMinerU(t)
 			f.taskStatuses = []string{"running", st}
@@ -99,6 +99,19 @@ func TestMinerU_NoCancelForSettledTask(t *testing.T) {
 			assert.Equal(t, 0, cancels)
 		})
 	}
+}
+
+func TestMinerU_CancelsTaskWithUnknownStatus(t *testing.T) {
+	f := newFakeMinerU(t)
+	f.taskStatuses = []string{"running", "bogus"}
+
+	_, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unexpected status")
+
+	polls, cancels := f.counts()
+	assert.Equal(t, 2, polls)
+	assert.Equal(t, 1, cancels, "a task in a status the client does not know may still be running")
 }
 
 func TestMinerU_CancelsTaskWhenUploadFails(t *testing.T) {
