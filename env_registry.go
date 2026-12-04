@@ -85,7 +85,7 @@ var envRegistry = []EnvVar{
 	{Name: "MANUAL_TAG", Category: "Tags & automation", Secret: false, Default: "paperless-gpt", Description: "Tag for manual processing."},
 	{Name: "MINERU_API_KEY", Category: "OCR", Secret: true, Default: "", Description: "Optional bearer token for the MinerU API (the server's `--api-key`). Used if OCR_PROVIDER is `mineru`."},
 	{Name: "MINERU_TIER", Category: "OCR", Secret: false, Default: "standard", Description: "MinerU parsing tier: `flash`, `basic`, `standard` or `advanced`. Optional; defaults to `standard`."},
-	{Name: "MINERU_TIMEOUT", Category: "OCR", Secret: false, Default: "600", Description: "Time budget in seconds for one MinerU call (upload, parsing job, polling and download): per page in `image` and `pdf` OCR_PROCESS_MODE, for the whole document in `whole_pdf`. Optional; defaults to `600`."},
+	{Name: "MINERU_TIMEOUT", Category: "OCR", Secret: false, Default: "600", Description: "Time budget in seconds for one MinerU call (task creation, upload, polling and download): per page in `image` and `pdf` OCR_PROCESS_MODE, for the whole document in `whole_pdf`. Optional; defaults to `600`."},
 	{Name: "MINERU_URL", Category: "OCR", Secret: false, Default: "", Description: "Base URL of the MinerU API server, e.g. `http://mineru-host:8000`. Required if OCR_PROVIDER is `mineru`."},
 	{Name: "MISTRAL_API_KEY", Category: "LLM", Secret: true, Default: "", Description: "Mistral API key (required if using Mistral)."},
 	{Name: "MISTRAL_MODEL", Category: "OCR", Secret: false, Default: "mistral-ocr-latest", Description: "Mistral OCR model used when OCR_PROVIDER is mistral_ocr."},

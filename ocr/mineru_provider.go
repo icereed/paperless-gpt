@@ -1,6 +1,7 @@
 package ocr
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -33,14 +34,15 @@ const (
 	// for a long, image-heavy document is the largest payload and stays far
 	// below this; anything bigger fails instead of exhausting memory.
 	mineruMaxResponse = 256 << 20
-	// mineruCancelTimeout bounds the best-effort job cancellation, which runs
+	// mineruCancelTimeout bounds the best-effort task cancellation, which runs
 	// on a fresh context because the caller's has usually already expired.
 	mineruCancelTimeout = 5 * time.Second
 )
 
 var mineruValidTiers = map[string]bool{"flash": true, "basic": true, "standard": true, "advanced": true}
 
-// MinerUProvider implements OCR using a self-hosted MinerU 4.x V1 parsing API.
+// MinerUProvider implements OCR using the Tasks API (/v1/tasks) of a
+// self-hosted MinerU server, version 4.1 or later.
 type MinerUProvider struct {
 	baseURL      string
 	apiKey       string
@@ -293,39 +295,32 @@ func (p *MinerUProvider) request(ctx context.Context, stage, method, target stri
 	return nil, lastErr
 }
 
-type mineruFile struct {
-	ID string `json:"id"`
+// mineruUploadLink is where, and with which headers, a task's file bytes go.
+type mineruUploadLink struct {
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
 }
 
-type mineruOutputFile struct {
-	FileID string `json:"file_id"`
+// mineruTaskFile is one file of a task, as POST /v1/tasks and
+// GET /v1/tasks/{id} report it.
+type mineruTaskFile struct {
+	FileID    string            `json:"file_id"`
+	Status    string            `json:"status"`
+	Upload    *mineruUploadLink `json:"upload"`
+	ResultURL string            `json:"result_url"`
+	Error     json.RawMessage   `json:"error"`
 }
 
-type mineruUpload struct {
-	ID            string            `json:"id"`
-	Status        string            `json:"status"`
-	UploadURL     string            `json:"upload_url"`
-	UploadMethod  string            `json:"upload_method"`
-	UploadHeaders map[string]string `json:"upload_headers"`
-	File          *mineruFile       `json:"file"`
+type mineruTask struct {
+	TaskID string           `json:"task_id"`
+	Status string           `json:"status"`
+	Files  []mineruTaskFile `json:"files"`
+	Error  json.RawMessage  `json:"error"`
 }
 
-type mineruJobFile struct {
-	FileID      string          `json:"file_id"`
-	Status      string          `json:"status"`
-	Error       json.RawMessage `json:"error"`
-	OutputFiles struct {
-		StructuredContent *mineruOutputFile `json:"structured_content"`
-	} `json:"output_files"`
-}
-
-type mineruJob struct {
-	JobID  string          `json:"job_id"`
-	ID     string          `json:"id"`
-	Status string          `json:"status"`
-	Files  []mineruJobFile `json:"files"`
-	Error  json.RawMessage `json:"error"`
-}
+// mineruResultEntry is the file of the result archive that holds the
+// structured content; it sits at the root of result.zip.
+const mineruResultEntry = "structured_content.json"
 
 func detectMinerUMedia(content []byte) (filename, mime string, err error) {
 	switch {
@@ -347,7 +342,10 @@ func detectMinerUMedia(content []byte) (filename, mime string, err error) {
 	return "", "", fmt.Errorf("mineru: unsupported input format (%d bytes, starts with % x; supported: PDF, JPEG, PNG, TIFF, WebP)", len(content), content[:n])
 }
 
-func (p *MinerUProvider) resolveUploadURL(raw string) (string, error) {
+// resolveServerURL turns an upload or result URL from the server into an
+// absolute URL. MinerU sends absolute URLs; a rooted path is appended to the
+// base URL, keeping any path prefix of MINERU_URL.
+func (p *MinerUProvider) resolveServerURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", err
@@ -355,8 +353,6 @@ func (p *MinerUProvider) resolveUploadURL(raw string) (string, error) {
 	if u.IsAbs() {
 		return u.String(), nil
 	}
-	// Match MinerU's own client: a rooted path is appended to the base URL,
-	// keeping any path prefix of MINERU_URL.
 	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
 		return p.baseURL + raw, nil
 	}
@@ -376,26 +372,34 @@ func (p *MinerUProvider) ProcessImage(ctx context.Context, imageContent []byte, 
 	})
 	start := time.Now()
 
+	filename, _, err := detectMinerUMedia(imageContent)
+	if err != nil {
+		return nil, err
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 
-	fileID, err := p.uploadFile(ctx, imageContent, logger)
+	task, err := p.createTask(ctx, filename, imageContent)
+	if err != nil {
+		return nil, err
+	}
+	taskID := task.TaskID
+	logger = logger.WithField("task_id", taskID)
+	logger.Debug("MinerU task created")
+
+	if err := p.uploadTaskFile(ctx, task, imageContent); err != nil {
+		// The task would otherwise wait for its file until it expires.
+		p.cancelTask(ctx, taskID)
+		return nil, err
+	}
+
+	resultURL, err := p.waitForTask(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
 
-	jobID, err := p.createJob(ctx, fileID)
-	if err != nil {
-		return nil, err
-	}
-	logger.WithField("job_id", jobID).Debug("MinerU parse job created")
-
-	outID, err := p.waitForJob(ctx, jobID)
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := p.request(ctx, "download", http.MethodGet, p.baseURL+"/v1/files/"+url.PathEscape(outID)+"/content", nil, nil, true, true)
+	data, err := p.downloadResult(ctx, resultURL)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +409,6 @@ func (p *MinerUProvider) ProcessImage(ctx context.Context, imageContent []byte, 
 	}
 
 	logger.WithFields(logrus.Fields{
-		"job_id":   jobID,
 		"pages":    pages,
 		"chars":    len(text),
 		"duration": time.Since(start).String(),
@@ -416,115 +419,83 @@ func (p *MinerUProvider) ProcessImage(ctx context.Context, imageContent []byte, 
 		Metadata: map[string]string{
 			"provider":   "mineru",
 			"tier":       p.tier,
-			"job_id":     jobID,
+			"task_id":    taskID,
 			"page_count": strconv.Itoa(pages),
 		},
 	}, nil
 }
 
-func (p *MinerUProvider) uploadFile(ctx context.Context, content []byte, logger *logrus.Entry) (string, error) {
-	filename, mime, err := detectMinerUMedia(content)
-	if err != nil {
-		return "", err
-	}
+// createTask declares the file to MinerU with POST /v1/tasks. Creating the
+// task is what starts the parse: it begins as soon as the file arrives.
+func (p *MinerUProvider) createTask(ctx context.Context, filename string, content []byte) (*mineruTask, error) {
 	sum := sha256.Sum256(content)
 	reqBody, err := json.Marshal(map[string]interface{}{
-		"filename":  filename,
-		"bytes":     len(content),
-		"mime_type": mime,
-		"purpose":   "parse",
-		"sha256sum": hex.EncodeToString(sum[:]),
+		"files": []interface{}{
+			map[string]interface{}{
+				"file_name": filename,
+				"bytes":     len(content),
+				"sha256sum": hex.EncodeToString(sum[:]),
+			},
+		},
+		"tier":           p.tier,
+		"output_formats": []string{"default"},
 	})
 	if err != nil {
-		return "", fmt.Errorf("mineru upload: %w", err)
+		return nil, fmt.Errorf("mineru create task: %w", err)
 	}
-	data, err := p.request(ctx, "upload", http.MethodPost, p.baseURL+"/v1/uploads", map[string]string{"Content-Type": "application/json"}, reqBody, true, false)
+	// Not retried: a retry after a timeout could create a duplicate task.
+	data, err := p.request(ctx, "create task", http.MethodPost, p.baseURL+"/v1/tasks", map[string]string{"Content-Type": "application/json"}, reqBody, true, false)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	var up mineruUpload
-	if err := json.Unmarshal(data, &up); err != nil {
-		return "", fmt.Errorf("mineru upload: invalid response: %w", err)
+	var task mineruTask
+	if err := json.Unmarshal(data, &task); err != nil {
+		return nil, fmt.Errorf("mineru create task: invalid response: %w", err)
 	}
-	if up.Status == "completed" && up.File != nil && up.File.ID != "" {
-		logger.Debug("MinerU already has this file (deduplicated)")
-		return up.File.ID, nil
+	if task.TaskID == "" {
+		return nil, fmt.Errorf("mineru create task: response has no task_id")
 	}
-	if up.ID == "" || up.UploadURL == "" {
-		return "", fmt.Errorf("mineru upload: unexpected response (status %q, no upload_url)", up.Status)
+	if len(task.Files) != 1 {
+		return nil, fmt.Errorf("mineru create task: expected 1 file in response, got %d", len(task.Files))
 	}
-	target, err := p.resolveUploadURL(up.UploadURL)
+	return &task, nil
+}
+
+// uploadTaskFile sends the file bytes to the upload link of a new task. A
+// file that is no longer waiting (and so has no link) needs no upload.
+func (p *MinerUProvider) uploadTaskFile(ctx context.Context, task *mineruTask, content []byte) error {
+	f := task.Files[0]
+	if f.Upload == nil || f.Upload.URL == "" {
+		if f.Status == "waiting-file" {
+			return fmt.Errorf("mineru upload: task %s is waiting for its file but has no upload url", task.TaskID)
+		}
+		return nil
+	}
+	target, err := p.resolveServerURL(f.Upload.URL)
 	if err != nil {
-		return "", fmt.Errorf("mineru upload: bad upload_url: %w", err)
-	}
-	method := strings.ToUpper(up.UploadMethod)
-	if method == "" {
-		method = http.MethodPut
+		return fmt.Errorf("mineru upload: bad upload url: %w", err)
 	}
 	tu, _ := url.Parse(target)
-	sendKey := sameOrigin(tu, p.baseURL)
-	if _, err := p.request(ctx, "upload", method, target, up.UploadHeaders, content, sendKey, true); err != nil {
-		return "", err
-	}
-
-	data, err = p.request(ctx, "upload complete", http.MethodPost, p.baseURL+"/v1/uploads/"+url.PathEscape(up.ID)+"/complete", nil, nil, true, false)
-	if err != nil {
-		return "", err
-	}
-	var done mineruUpload
-	if err := json.Unmarshal(data, &done); err != nil {
-		return "", fmt.Errorf("mineru upload complete: invalid response: %w", err)
-	}
-	if done.File == nil || done.File.ID == "" {
-		return "", fmt.Errorf("mineru upload complete: no file id in response (status %q)", done.Status)
-	}
-	return done.File.ID, nil
+	// The server skips a repeated upload of a file it already accepted, so
+	// retrying the PUT is safe.
+	_, err = p.request(ctx, "upload", http.MethodPut, target, f.Upload.Headers, content, sameOrigin(tu, p.baseURL), true)
+	return err
 }
 
-func (p *MinerUProvider) createJob(ctx context.Context, fileID string) (string, error) {
-	reqBody, err := json.Marshal(map[string]interface{}{
-		"files": []interface{}{
-			map[string]interface{}{"source": map[string]string{"type": "file_id", "file_id": fileID}},
-		},
-		"output_formats": []string{"structured_content"},
-		"tier":           p.tier,
-	})
-	if err != nil {
-		return "", fmt.Errorf("mineru create job: %w", err)
-	}
-	// Not retried: a retry after a timeout could create a duplicate job.
-	data, err := p.request(ctx, "create job", http.MethodPost, p.baseURL+"/v1/parse/jobs", map[string]string{"Content-Type": "application/json"}, reqBody, true, false)
-	if err != nil {
-		return "", err
-	}
-	var job mineruJob
-	if err := json.Unmarshal(data, &job); err != nil {
-		return "", fmt.Errorf("mineru create job: invalid response: %w", err)
-	}
-	id := job.JobID
-	if id == "" {
-		id = job.ID
-	}
-	if id == "" {
-		return "", fmt.Errorf("mineru create job: response has no job_id")
-	}
-	return id, nil
-}
-
-// waitForJob polls until the job is terminal and returns the structured_content file id.
-// If it gives up before the job settles (timeout, caller cancellation or
-// repeated poll failures), it asks MinerU to cancel the job so an abandoned
+// waitForTask polls until the task is terminal and returns its file's result URL.
+// If it gives up before the task settles (timeout, caller cancellation or
+// repeated poll failures), it asks MinerU to cancel the task so an abandoned
 // parse does not keep the GPU busy ahead of later work.
 // Transport errors, 5xx and 429 are retried up to three times in a row; any
-// other 4xx (job_not_found, 401, 403) fails at once, as polling again cannot help.
-func (p *MinerUProvider) waitForJob(ctx context.Context, jobID string) (outID string, err error) {
-	target := p.baseURL + "/v1/parse/jobs/" + url.PathEscape(jobID)
-	// settled is set once the server reported a terminal (or unknown) job
+// other 4xx (task_not_found, 401, 403) fails at once, as polling again cannot help.
+func (p *MinerUProvider) waitForTask(ctx context.Context, taskID string) (resultURL string, err error) {
+	target := p.baseURL + "/v1/tasks/" + url.PathEscape(taskID)
+	// settled is set once the server reported a terminal (or unknown) task
 	// status or rejected the poll outright; a cancel would be pointless then.
 	settled := false
 	defer func() {
 		if err != nil && !settled {
-			p.cancelJob(ctx, jobID)
+			p.cancelTask(ctx, taskID)
 		}
 	}()
 	consecutiveErrs := 0
@@ -545,36 +516,38 @@ func (p *MinerUProvider) waitForJob(ctx context.Context, jobID string) (outID st
 			}
 		} else {
 			consecutiveErrs = 0
-			var job mineruJob
-			if err := json.Unmarshal(data, &job); err != nil {
+			var task mineruTask
+			if err := json.Unmarshal(data, &task); err != nil {
 				return "", fmt.Errorf("mineru poll: invalid response: %w", err)
 			}
-			if job.Status != "queued" && job.Status != "running" {
+			switch task.Status {
+			case "waiting-file", "pending", "running":
+			default:
 				settled = true
 			}
-			switch job.Status {
-			case "queued", "running":
+			switch task.Status {
+			case "waiting-file", "pending", "running":
 			case "completed":
-				if len(job.Files) == 0 {
-					return "", fmt.Errorf("mineru poll: job %s completed without files", jobID)
+				if len(task.Files) == 0 {
+					return "", fmt.Errorf("mineru poll: task %s completed without files", taskID)
 				}
-				f := job.Files[0]
+				f := task.Files[0]
 				if f.Status != "completed" {
-					return "", fmt.Errorf("mineru job %s: file status %q%s", jobID, f.Status, errSuffix(f.Error))
+					return "", fmt.Errorf("mineru task %s: file status %q%s", taskID, f.Status, errSuffix(f.Error))
 				}
-				if f.OutputFiles.StructuredContent == nil || f.OutputFiles.StructuredContent.FileID == "" {
-					return "", fmt.Errorf("mineru job %s: completed but no structured_content output", jobID)
+				if f.ResultURL == "" {
+					return "", fmt.Errorf("mineru task %s: completed but no result_url", taskID)
 				}
-				return f.OutputFiles.StructuredContent.FileID, nil
+				return f.ResultURL, nil
 			case "failed", "canceled", "partial":
-				msg := fmt.Sprintf("mineru job %s: status %q", jobID, job.Status)
-				if len(job.Files) > 0 {
-					msg += fmt.Sprintf(" (file status %q%s)", job.Files[0].Status, errSuffix(job.Files[0].Error))
+				msg := fmt.Sprintf("mineru task %s: status %q", taskID, task.Status)
+				if len(task.Files) > 0 {
+					msg += fmt.Sprintf(" (file status %q%s)", task.Files[0].Status, errSuffix(task.Files[0].Error))
 				}
-				msg += errSuffix(job.Error)
+				msg += errSuffix(task.Error)
 				return "", errors.New(msg)
 			default:
-				return "", fmt.Errorf("mineru job %s: unexpected status %q%s", jobID, job.Status, errSuffix(job.Error))
+				return "", fmt.Errorf("mineru task %s: unexpected status %q%s", taskID, task.Status, errSuffix(task.Error))
 			}
 		}
 		select {
@@ -585,19 +558,64 @@ func (p *MinerUProvider) waitForJob(ctx context.Context, jobID string) (outID st
 	}
 }
 
-// cancelJob asks MinerU to cancel a queued or running job. It is best effort:
-// it uses a short, fresh deadline (the caller's context has typically expired
-// already) and only logs failures, so callers still see the original error.
-func (p *MinerUProvider) cancelJob(ctx context.Context, jobID string) {
+// cancelTask asks MinerU to cancel a task that is waiting for its file or
+// parsing. It is best effort: it uses a short, fresh deadline (the caller's
+// context has typically expired already) and only logs failures, so callers
+// still see the original error.
+func (p *MinerUProvider) cancelTask(ctx context.Context, taskID string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mineruCancelTimeout)
 	defer cancel()
-	logger := log.WithFields(logrus.Fields{"provider": "mineru", "job_id": jobID})
-	_, err := p.request(ctx, "cancel job", http.MethodDelete, p.baseURL+"/v1/parse/jobs/"+url.PathEscape(jobID), nil, nil, true, false)
+	logger := log.WithFields(logrus.Fields{"provider": "mineru", "task_id": taskID})
+	_, err := p.request(ctx, "cancel task", http.MethodPost, p.baseURL+"/v1/tasks/"+url.PathEscape(taskID)+"/cancel", nil, nil, true, false)
 	if err != nil {
-		logger.WithError(err).Warn("Could not cancel abandoned MinerU job")
+		logger.WithError(err).Warn("Could not cancel abandoned MinerU task")
 		return
 	}
-	logger.Info("Cancelled abandoned MinerU job")
+	logger.Info("Cancelled abandoned MinerU task")
+}
+
+// downloadResult fetches the task's result archive and returns its
+// structured content JSON.
+func (p *MinerUProvider) downloadResult(ctx context.Context, resultURL string) ([]byte, error) {
+	target, err := p.resolveServerURL(resultURL)
+	if err != nil {
+		return nil, fmt.Errorf("mineru download: bad result url: %w", err)
+	}
+	tu, _ := url.Parse(target)
+	data, err := p.request(ctx, "download", http.MethodGet, target, nil, nil, sameOrigin(tu, p.baseURL), true)
+	if err != nil {
+		return nil, err
+	}
+	return readMinerUResult(data, p.maxResponse)
+}
+
+// readMinerUResult extracts structured_content.json from a result archive,
+// reading at most limit bytes of it.
+func readMinerUResult(archive []byte, limit int64) ([]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return nil, fmt.Errorf("mineru download: result is not a zip archive: %w", err)
+	}
+	for _, f := range zr.File {
+		if f.Name != mineruResultEntry {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("mineru download: opening %s: %w", mineruResultEntry, err)
+		}
+		defer rc.Close()
+		// Read one byte past the limit to tell "exactly at" from "over".
+		data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+		if err != nil {
+			return nil, fmt.Errorf("mineru download: reading %s: %w", mineruResultEntry, err)
+		}
+		if int64(len(data)) > limit {
+			return nil, fmt.Errorf("mineru download: %s exceeds %d bytes", mineruResultEntry, limit)
+		}
+		return data, nil
+	}
+	return nil, fmt.Errorf("mineru download: result archive has no %s", mineruResultEntry)
 }
 
 func errSuffix(raw json.RawMessage) string {

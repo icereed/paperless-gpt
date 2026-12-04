@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMinerU_CancelsJobOnTimeout(t *testing.T) {
+func TestMinerU_CancelsTaskOnTimeout(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.jobStatuses = []string{"running"}
+	f.taskStatuses = []string{"running"}
 	p := f.provider("")
 	p.timeout = 100 * time.Millisecond
 
@@ -23,12 +23,12 @@ func TestMinerU_CancelsJobOnTimeout(t *testing.T) {
 
 	polls, cancels := f.counts()
 	assert.Positive(t, polls)
-	assert.Equal(t, 1, cancels, "abandoned job must be cancelled exactly once")
+	assert.Equal(t, 1, cancels, "abandoned task must be cancelled exactly once")
 }
 
-func TestMinerU_CancelsJobOnContextCancel(t *testing.T) {
+func TestMinerU_CancelsTaskOnContextCancel(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.jobStatuses = []string{"running"}
+	f.taskStatuses = []string{"running"}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var once sync.Once
@@ -44,7 +44,7 @@ func TestMinerU_CancelsJobOnContextCancel(t *testing.T) {
 
 func TestMinerU_CancelSendsAPIKey(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.jobStatuses = []string{"running"}
+	f.taskStatuses = []string{"running"}
 	p := f.provider("sekret")
 	p.timeout = 100 * time.Millisecond
 
@@ -53,12 +53,12 @@ func TestMinerU_CancelSendsAPIKey(t *testing.T) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	assert.Equal(t, "Bearer sekret", f.authSeen["DELETE /v1/parse/jobs/job_1"])
+	assert.Equal(t, "Bearer sekret", f.authSeen["POST /v1/tasks/task_1/cancel"])
 }
 
 func TestMinerU_CancelFailureKeepsOriginalError(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.jobStatuses = []string{"running"}
+	f.taskStatuses = []string{"running"}
 	f.cancelStatus = 500
 	p := f.provider("")
 	p.timeout = 100 * time.Millisecond
@@ -72,7 +72,7 @@ func TestMinerU_CancelFailureKeepsOriginalError(t *testing.T) {
 	assert.Equal(t, 1, cancels, "cancellation is best effort and not retried")
 }
 
-func TestMinerU_CancelsJobAfterRepeatedPollFailures(t *testing.T) {
+func TestMinerU_CancelsTaskAfterRepeatedPollFailures(t *testing.T) {
 	f := newFakeMinerU(t)
 	f.pollErrors = map[int]int{0: 503, 1: 503, 2: 503}
 
@@ -86,11 +86,11 @@ func TestMinerU_CancelsJobAfterRepeatedPollFailures(t *testing.T) {
 	assert.Equal(t, 1, cancels)
 }
 
-func TestMinerU_NoCancelForSettledJob(t *testing.T) {
+func TestMinerU_NoCancelForSettledTask(t *testing.T) {
 	for _, st := range []string{"completed", "failed", "canceled", "partial", "bogus"} {
 		t.Run(st, func(t *testing.T) {
 			f := newFakeMinerU(t)
-			f.jobStatuses = []string{"running", st}
+			f.taskStatuses = []string{"running", st}
 			if st != "completed" {
 				f.fileStatus = "failed"
 			}
@@ -99,4 +99,17 @@ func TestMinerU_NoCancelForSettledJob(t *testing.T) {
 			assert.Equal(t, 0, cancels)
 		})
 	}
+}
+
+func TestMinerU_CancelsTaskWhenUploadFails(t *testing.T) {
+	f := newFakeMinerU(t)
+	f.uploadStatus = 400
+
+	_, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "mineru upload: HTTP 400")
+
+	polls, cancels := f.counts()
+	assert.Equal(t, 0, polls, "a task whose file never arrived is not polled")
+	assert.Equal(t, 1, cancels, "the task waiting for its file must be cancelled")
 }

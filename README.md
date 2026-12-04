@@ -477,14 +477,14 @@ paperless-gpt supports several OCR providers, each with unique strengths and cap
 - **Key Features**:
   - Self-hosted document parser combining layout detection with a vision-language model ([MinerU](https://github.com/opendatalab/MinerU))
   - Handles tables, titles, captions, headers and footers; the text of all of them is kept for search
-  - Talks to the MinerU 4.x V1 parsing API (upload, parse job, polling, download)
+  - Talks to the MinerU Tasks API (`/v1/tasks`: create a task, upload the file, poll, download the result); requires MinerU 4.1 or later
   - Embedded images are never added to the stored text
 - **Best For**:
   - Users who want a self-hosted solution with strong layout and table handling
   - Multi-page documents with complex layouts
 - **Setup**: start the MinerU API server, for example
   `mineru-kit api-server --host 0.0.0.0 --port 8000 --api-key your_api_key`
-- **Recommended**: `OCR_PROCESS_MODE: "whole_pdf"` so MinerU sees the whole document in one job. `pdf` and `image` modes also work, with one job per page.
+- **Recommended**: `OCR_PROCESS_MODE: "whole_pdf"` so MinerU sees the whole document in one task. `pdf` and `image` modes also work, with one task per page.
 - **Configuration**:
   ```yaml
   OCR_PROVIDER: "mineru"
@@ -492,7 +492,7 @@ paperless-gpt supports several OCR providers, each with unique strengths and cap
   MINERU_URL: "http://your-mineru-server:8000" # No /v1 suffix
   MINERU_API_KEY: "your_api_key" # Optional, only if the server requires a key
   MINERU_TIER: "standard" # Optional: flash, basic, standard (default) or advanced
-  MINERU_TIMEOUT: "600" # Optional, seconds per MinerU call (upload, job, polling, download); per page in pdf/image mode
+  MINERU_TIMEOUT: "600" # Optional, seconds per MinerU call (task creation, upload, polling, download); per page in pdf/image mode
   ```
 - **Note**: hOCR output is not supported by this provider.
 
@@ -758,7 +758,7 @@ For best results with the enhanced OCR features:
 | `MINERU_URL`                        | Base URL of the MinerU API server, e.g. `http://mineru-host:8000`. Required if OCR_PROVIDER is `mineru`.                                                                                      | Cond.    |                            |
 | `MINERU_API_KEY`                    | Optional bearer token for the MinerU API (the server's `--api-key`).                                                                                                                          | No       |                            |
 | `MINERU_TIER`                       | MinerU parsing tier: `flash`, `basic`, `standard` or `advanced`.                                                                                                                              | No       | standard                   |
-| `MINERU_TIMEOUT`                    | Time budget in seconds for one MinerU call (upload, parsing job, polling and download): per page in `image` and `pdf` OCR_PROCESS_MODE, for the whole document in `whole_pdf`.                | No       | 600                        |
+| `MINERU_TIMEOUT`                    | Time budget in seconds for one MinerU call (task creation, upload, polling and download): per page in `image` and `pdf` OCR_PROCESS_MODE, for the whole document in `whole_pdf`.              | No       | 600                        |
 | `CREATE_LOCAL_HOCR`                 | Whether to save hOCR files locally.                                                                                                                                                           | No       | false                      |
 | `LOCAL_HOCR_PATH`                   | Path where hOCR files will be saved when hOCR generation is enabled.                                                                                                                          | No       | /app/hocr                  |
 | `CREATE_LOCAL_PDF`                  | Whether to save enhanced PDFs locally.                                                                                                                                                        | No       | false                      |

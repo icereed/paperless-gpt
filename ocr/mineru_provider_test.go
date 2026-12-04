@@ -1,6 +1,8 @@
 package ocr
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -44,32 +46,57 @@ const testStructured = `{
  ],
  "metadata":{"file_suffix":"pdf"},"is_full_document":true}`
 
+// mineruResultZip builds a result archive laid out like MinerU's
+// output_formats ["default"] result.zip, with structured as
+// structured_content.json.
+func mineruResultZip(t *testing.T, structured string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range []struct{ name, body string }{
+		{"markdown.md", "# Statement\n"},
+		{"middle_json.json", `{"pdf_info":[]}`},
+		{mineruResultEntry, structured},
+		{"images/", ""},
+	} {
+		w, err := zw.Create(e.name)
+		require.NoError(t, err)
+		_, err = io.WriteString(w, e.body)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// fakeMinerU emulates the Tasks API of a MinerU 4.1+ server for one task,
+// task_1, holding one file, file_1.
 type fakeMinerU struct {
 	t   *testing.T
 	srv *httptest.Server
 
 	mu            sync.Mutex
-	dedupe        bool
+	noUpload      bool // create answers with a file that is already pending, without an upload link
 	relativeURL   bool
-	uploadHost    string // if set, upload_url points at this base
-	jobStatuses   []string
+	uploadHost    string // if set, the upload url points at this base
+	taskStatuses  []string
 	fileStatus    string
 	fileError     string
 	redirectTo    string // download redirect target (full URL)
 	structured    string
+	result        []byte // if set, the download body instead of a zip of structured
 	pollCount     int
-	jobsCreated   int
-	jobBody       map[string]interface{}
+	tasksCreated  int
 	createBody    map[string]interface{}
+	createHeader  http.Header
 	putBody       []byte
 	putHeaders    http.Header
-	authSeen      map[string]string // path -> Authorization
+	authSeen      map[string]string // "METHOD path" -> Authorization
 	failCreate    bool
-	redirectAuth  string
+	uploadStatus  int // response code for the upload PUT; 0 means 200
 	downloadAuthR string
 	onPoll        func()      // called (without f.mu held) before each poll is answered
-	cancelCount   int         // DELETE /v1/parse/jobs/job_1 requests received
-	cancelStatus  int         // response code for DELETE; 0 means 200
+	cancelCount   int         // POST /v1/tasks/task_1/cancel requests received
+	cancelStatus  int         // response code for cancel; 0 means 200
 	pollErrors    map[int]int // poll index -> HTTP status to answer with instead
 }
 
@@ -81,7 +108,7 @@ func (f *fakeMinerU) counts() (polls, cancels int) {
 }
 
 func newFakeMinerU(t *testing.T) *fakeMinerU {
-	f := &fakeMinerU{t: t, jobStatuses: []string{"queued", "running", "completed"}, fileStatus: "completed",
+	f := &fakeMinerU{t: t, taskStatuses: []string{"pending", "running", "completed"}, fileStatus: "completed",
 		structured: testStructured, authSeen: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
@@ -94,8 +121,15 @@ func (f *fakeMinerU) writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func (f *fakeMinerU) resultBody() []byte {
+	if f.result != nil {
+		return f.result
+	}
+	return mineruResultZip(f.t, f.structured)
+}
+
 func (f *fakeMinerU) handle(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet && r.URL.Path == "/v1/parse/jobs/job_1" {
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/tasks/task_1" {
 		f.mu.Lock()
 		hook := f.onPoll
 		f.mu.Unlock()
@@ -107,8 +141,13 @@ func (f *fakeMinerU) handle(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.authSeen[r.Method+" "+r.URL.Path] = r.Header.Get("Authorization")
 	p := r.URL.Path
+	// Like MinerU, build the URLs it hands out from the request's own host,
+	// so a proxy in front of the fake also sees the upload and download.
+	base := "http://" + r.Host
 	switch {
-	case r.Method == http.MethodPost && p == "/v1/uploads":
+	case r.Method == http.MethodPost && p == "/v1/tasks":
+		f.tasksCreated++
+		f.createHeader = r.Header.Clone()
 		var body map[string]interface{}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.createBody = body
@@ -116,68 +155,73 @@ func (f *fakeMinerU) handle(w http.ResponseWriter, r *http.Request) {
 			f.writeJSON(w, 401, map[string]interface{}{"error": map[string]interface{}{"code": "unauthorized", "message": "bad key", "param": nil}})
 			return
 		}
-		if f.dedupe {
-			f.writeJSON(w, 200, map[string]interface{}{"id": "upload_1", "status": "completed", "upload_url": nil, "file": map[string]interface{}{"id": "file-dedupe"}})
-			return
+		file := map[string]interface{}{"file_id": "file_1", "file_name": "document.pdf", "status": "waiting-file"}
+		if f.noUpload {
+			file["status"] = "pending"
+		} else {
+			uploadURL := base + "/v1/tasks/task_1/uploads/file_1"
+			if f.relativeURL {
+				uploadURL = "/v1/tasks/task_1/uploads/file_1"
+			}
+			if f.uploadHost != "" {
+				uploadURL = f.uploadHost + "/v1/tasks/task_1/uploads/file_1"
+			}
+			file["upload"] = map[string]interface{}{"url": uploadURL,
+				"headers": map[string]string{"Content-Type": "application/octet-stream", "X-Test": "yes"}, "expires_at": 1893456000}
 		}
-		uploadURL := f.srv.URL + "/v1/uploads/upload_1/content"
-		if f.relativeURL {
-			uploadURL = "/v1/uploads/upload_1/content"
-		}
-		if f.uploadHost != "" {
-			uploadURL = f.uploadHost + "/v1/uploads/upload_1/content"
-		}
-		f.writeJSON(w, 200, map[string]interface{}{"id": "upload_1", "status": "pending", "upload_url": uploadURL, "upload_method": "PUT",
-			"upload_headers": map[string]string{"Content-Type": body["mime_type"].(string), "X-Test": "yes"}, "file": nil})
-	case r.Method == http.MethodPut && p == "/v1/uploads/upload_1/content":
+		f.writeJSON(w, 202, map[string]interface{}{"task_id": "task_1", "status": "waiting-file", "files": []interface{}{file}})
+	case r.Method == http.MethodPut && p == "/v1/tasks/task_1/uploads/file_1":
 		f.putBody, _ = io.ReadAll(r.Body)
 		f.putHeaders = r.Header.Clone()
-		w.WriteHeader(200)
-	case r.Method == http.MethodPost && p == "/v1/uploads/upload_1/complete":
-		f.writeJSON(w, 200, map[string]interface{}{"id": "upload_1", "status": "completed", "file": map[string]interface{}{"id": "file-up"}})
-	case r.Method == http.MethodPost && p == "/v1/parse/jobs":
-		f.jobsCreated++
-		_ = json.NewDecoder(r.Body).Decode(&f.jobBody)
-		f.writeJSON(w, 202, map[string]interface{}{"job_id": "job_1", "status": "queued"})
-	case r.Method == http.MethodDelete && p == "/v1/parse/jobs/job_1":
+		if f.uploadStatus != 0 && f.uploadStatus != 200 {
+			f.writeJSON(w, f.uploadStatus, map[string]interface{}{"error": map[string]interface{}{"code": "upload_rejected", "message": "nope"}})
+			return
+		}
+		f.writeJSON(w, 200, map[string]interface{}{"task_id": "task_1", "file_id": "file_1", "status": "pending"})
+	case r.Method == http.MethodPost && p == "/v1/tasks/task_1/cancel":
 		f.cancelCount++
 		if f.cancelStatus != 0 && f.cancelStatus != 200 {
 			f.writeJSON(w, f.cancelStatus, map[string]interface{}{"error": map[string]interface{}{"code": "cancel_failed", "message": "nope"}})
 			return
 		}
-		f.writeJSON(w, 200, map[string]interface{}{"job_id": "job_1", "status": "canceled", "canceled_at": "2026-01-01T00:00:00Z"})
-	case r.Method == http.MethodGet && p == "/v1/parse/jobs/job_1":
+		f.writeJSON(w, 200, map[string]interface{}{"task_id": "task_1", "status": "canceled", "finished_at": "2026-01-01T00:00:00Z",
+			"files": []interface{}{map[string]interface{}{"file_id": "file_1", "file_name": "document.pdf", "status": "canceled"}}})
+	case r.Method == http.MethodGet && p == "/v1/tasks/task_1":
 		if code, ok := f.pollErrors[f.pollCount]; ok {
 			f.pollCount++
 			f.writeJSON(w, code, map[string]interface{}{"error": map[string]interface{}{"code": "poll_error", "message": http.StatusText(code)}})
 			return
 		}
 		idx := f.pollCount
-		if idx >= len(f.jobStatuses) {
-			idx = len(f.jobStatuses) - 1
+		if idx >= len(f.taskStatuses) {
+			idx = len(f.taskStatuses) - 1
 		}
 		f.pollCount++
-		st := f.jobStatuses[idx]
-		file := map[string]interface{}{"file_id": "file-up", "status": "queued", "error": nil, "output_files": map[string]interface{}{"structured_content": nil}}
-		if st != "queued" && st != "running" {
+		st := f.taskStatuses[idx]
+		file := map[string]interface{}{"file_id": "file_1", "file_name": "document.pdf", "status": st}
+		if st != "waiting-file" && st != "pending" && st != "running" {
 			file["status"] = f.fileStatus
 			if f.fileStatus == "completed" {
-				file["output_files"] = map[string]interface{}{"structured_content": map[string]interface{}{"file_id": "file-out", "bytes": 10}}
+				file["result_url"] = base + "/v1/files/file_1/content"
+				file["parse"] = map[string]interface{}{"tier": "standard", "duration_ms": 12}
 			}
 			if f.fileError != "" {
 				file["error"] = map[string]interface{}{"code": "parse_failed", "message": f.fileError}
 			}
 		}
-		f.writeJSON(w, 200, map[string]interface{}{"job_id": "job_1", "status": st, "files": []interface{}{file}})
-	case r.Method == http.MethodGet && p == "/v1/files/file-out/content":
+		f.writeJSON(w, 200, map[string]interface{}{"task_id": "task_1", "status": st, "created_at": "2026-01-01T00:00:00Z",
+			"output_formats": []string{"default"}, "progress": map[string]int{"completed": 0, "failed": 0, "total": 1},
+			"files": []interface{}{file}})
+	case r.Method == http.MethodGet && p == "/v1/files/file_1/content":
 		if f.redirectTo != "" {
 			http.Redirect(w, r, f.redirectTo, http.StatusFound)
 			return
 		}
-		_, _ = io.WriteString(w, f.structured)
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write(f.resultBody())
 	case r.Method == http.MethodGet && p == "/blob/final":
 		f.downloadAuthR = r.Header.Get("Authorization")
-		_, _ = io.WriteString(w, f.structured)
+		_, _ = w.Write(f.resultBody())
 	default:
 		http.NotFound(w, r)
 	}
@@ -201,40 +245,40 @@ func TestMinerU_FullFlow(t *testing.T) {
 	assert.Nil(t, res.HOCRPage)
 	assert.Equal(t, "mineru", res.Metadata["provider"])
 	assert.Equal(t, "standard", res.Metadata["tier"])
+	assert.Equal(t, "task_1", res.Metadata["task_id"])
 	assert.Equal(t, "2", res.Metadata["page_count"])
 
-	assert.Equal(t, "document.pdf", f.createBody["filename"])
-	assert.Equal(t, "application/pdf", f.createBody["mime_type"])
-	assert.Equal(t, "parse", f.createBody["purpose"])
-	assert.EqualValues(t, len(testPDF), f.createBody["bytes"])
+	// The task body carries the options and a manifest of the one file.
+	assert.Equal(t, "application/json", f.createHeader.Get("Content-Type"))
+	assert.Equal(t, "standard", f.createBody["tier"])
+	assert.Equal(t, []interface{}{"default"}, f.createBody["output_formats"])
+	files := f.createBody["files"].([]interface{})
+	require.Len(t, files, 1)
+	file := files[0].(map[string]interface{})
+	assert.Equal(t, "document.pdf", file["file_name"])
+	assert.EqualValues(t, len(testPDF), file["bytes"])
 	sum := sha256.Sum256(testPDF)
-	assert.Equal(t, hex.EncodeToString(sum[:]), f.createBody["sha256sum"])
+	assert.Equal(t, hex.EncodeToString(sum[:]), file["sha256sum"])
+	// The server forbids unknown fields at both levels.
+	assert.Len(t, file, 3)
+	assert.Len(t, f.createBody, 3)
 
 	assert.Equal(t, testPDF, f.putBody)
-	assert.Equal(t, "application/pdf", f.putHeaders.Get("Content-Type"))
+	assert.Equal(t, "application/octet-stream", f.putHeaders.Get("Content-Type"))
 	assert.Equal(t, "yes", f.putHeaders.Get("X-Test"))
 
-	files := f.jobBody["files"].([]interface{})
-	src := files[0].(map[string]interface{})["source"].(map[string]interface{})
-	assert.Equal(t, "file_id", src["type"])
-	assert.Equal(t, "file-up", src["file_id"])
-	assert.Equal(t, []interface{}{"structured_content"}, f.jobBody["output_formats"])
-	assert.Equal(t, "standard", f.jobBody["tier"])
 	assert.Equal(t, 3, f.pollCount)
-	assert.Equal(t, 1, f.jobsCreated)
+	assert.Equal(t, 1, f.tasksCreated)
+	assert.Contains(t, res.Text, "Hello world.")
 }
 
-func TestMinerU_Dedupe(t *testing.T) {
+func TestMinerU_NoUploadLinkForPendingFile(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.dedupe = true
+	f.noUpload = true
 	res, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
 	require.NoError(t, err)
 	assert.Contains(t, res.Text, "Hello world.")
 	assert.Nil(t, f.putBody)
-	src := f.jobBody["files"].([]interface{})[0].(map[string]interface{})["source"].(map[string]interface{})
-	assert.Equal(t, "file-dedupe", src["file_id"])
-	_, completed := f.authSeen["POST /v1/uploads/upload_1/complete"]
-	assert.False(t, completed)
 }
 
 func TestMinerU_BearerAuth(t *testing.T) {
@@ -244,7 +288,8 @@ func TestMinerU_BearerAuth(t *testing.T) {
 	for k, v := range f.authSeen {
 		assert.Equal(t, "Bearer sekret", v, k)
 	}
-	assert.Len(t, f.authSeen, 6)
+	// Create, upload, poll and download.
+	assert.Len(t, f.authSeen, 4)
 
 	f2 := newFakeMinerU(t)
 	_, err = f2.provider("").ProcessImage(context.Background(), testPDF, 0)
@@ -270,7 +315,7 @@ func TestMinerU_NoKeyToOtherOrigin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "", gotAuth)
 	assert.Equal(t, string(testPDF), gotBody)
-	assert.Equal(t, "Bearer sekret", f.authSeen["POST /v1/uploads/upload_1/complete"])
+	assert.Equal(t, "Bearer sekret", f.authSeen["GET /v1/tasks/task_1"])
 }
 
 func TestMinerU_RelativeUploadURL(t *testing.T) {
@@ -279,12 +324,12 @@ func TestMinerU_RelativeUploadURL(t *testing.T) {
 	_, err := f.provider("sekret").ProcessImage(context.Background(), testPDF, 0)
 	require.NoError(t, err)
 	assert.Equal(t, testPDF, f.putBody)
-	assert.Equal(t, "Bearer sekret", f.authSeen["PUT /v1/uploads/upload_1/content"])
+	assert.Equal(t, "Bearer sekret", f.authSeen["PUT /v1/tasks/task_1/uploads/file_1"])
 }
 
-func TestMinerU_JobFailed(t *testing.T) {
+func TestMinerU_TaskFailed(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.jobStatuses = []string{"running", "failed"}
+	f.taskStatuses = []string{"running", "failed"}
 	f.fileStatus = "failed"
 	f.fileError = "corrupt pdf xref"
 	_, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
@@ -294,9 +339,9 @@ func TestMinerU_JobFailed(t *testing.T) {
 	assert.Contains(t, err.Error(), "parse_failed")
 }
 
-func TestMinerU_FileErrorOnCompletedJob(t *testing.T) {
+func TestMinerU_FileErrorOnCompletedTask(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.jobStatuses = []string{"completed"}
+	f.taskStatuses = []string{"completed"}
 	f.fileStatus = "failed"
 	f.fileError = "bad page"
 	_, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
@@ -307,7 +352,7 @@ func TestMinerU_FileErrorOnCompletedJob(t *testing.T) {
 func TestMinerU_PartialAndCanceled(t *testing.T) {
 	for _, st := range []string{"partial", "canceled"} {
 		f := newFakeMinerU(t)
-		f.jobStatuses = []string{st}
+		f.taskStatuses = []string{st}
 		f.fileStatus = "failed"
 		_, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
 		require.Error(t, err, st)
@@ -320,9 +365,11 @@ func TestMinerU_CreateErrorSurfaced(t *testing.T) {
 	f.failCreate = true
 	_, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "upload")
+	assert.Contains(t, err.Error(), "create task")
 	assert.Contains(t, err.Error(), "401")
 	assert.Contains(t, err.Error(), "unauthorized: bad key")
+	assert.Equal(t, 1, f.tasksCreated, "task creation is never retried")
+	assert.Nil(t, f.putBody)
 }
 
 func TestMinerU_StringErrorBody(t *testing.T) {
@@ -332,7 +379,7 @@ func TestMinerU_StringErrorBody(t *testing.T) {
 
 func TestMinerU_Timeout(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.jobStatuses = []string{"running"}
+	f.taskStatuses = []string{"running"}
 	p := f.provider("")
 	p.timeout = 100 * time.Millisecond
 	start := time.Now()
@@ -344,7 +391,7 @@ func TestMinerU_Timeout(t *testing.T) {
 
 func TestMinerU_ContextCancel(t *testing.T) {
 	f := newFakeMinerU(t)
-	f.jobStatuses = []string{"running"}
+	f.taskStatuses = []string{"running"}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		time.Sleep(50 * time.Millisecond)
@@ -355,23 +402,23 @@ func TestMinerU_ContextCancel(t *testing.T) {
 	assert.Contains(t, err.Error(), "canceled")
 }
 
-func TestMinerU_ImageMime(t *testing.T) {
+func TestMinerU_ImageFileName(t *testing.T) {
 	cases := []struct {
-		name, mime, file string
-		data             []byte
+		name, file string
+		data       []byte
 	}{
-		{"jpeg", "image/jpeg", "page.jpg", []byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2}},
-		{"png", "image/png", "page.png", []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A}},
-		{"pdf", "application/pdf", "document.pdf", testPDF},
+		{"jpeg", "page.jpg", []byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2}},
+		{"png", "page.png", []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A}},
+		{"pdf", "document.pdf", testPDF},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeMinerU(t)
 			_, err := f.provider("").ProcessImage(context.Background(), c.data, 1)
 			require.NoError(t, err)
-			assert.Equal(t, c.mime, f.createBody["mime_type"])
-			assert.Equal(t, c.file, f.createBody["filename"])
-			assert.Equal(t, c.mime, f.putHeaders.Get("Content-Type"))
+			file := f.createBody["files"].([]interface{})[0].(map[string]interface{})
+			assert.Equal(t, c.file, file["file_name"])
+			assert.EqualValues(t, len(c.data), file["bytes"])
 			assert.Equal(t, c.data, f.putBody)
 		})
 	}
@@ -381,7 +428,7 @@ func TestMinerU_DownloadRedirect(t *testing.T) {
 	var otherAuth string
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		otherAuth = r.Header.Get("Authorization")
-		_, _ = io.WriteString(w, testStructured)
+		_, _ = w.Write(mineruResultZip(t, testStructured))
 	}))
 	defer other.Close()
 
@@ -408,6 +455,49 @@ func TestMinerU_DecodeError(t *testing.T) {
 	_, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "decode")
+}
+
+func TestMinerU_ResultNotZip(t *testing.T) {
+	f := newFakeMinerU(t)
+	// A 4.0-style raw structured_content body is no longer accepted.
+	f.result = []byte(testStructured)
+	_, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not a zip archive")
+}
+
+func TestMinerU_ResultZipWithoutStructuredContent(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("document.html")
+	require.NoError(t, err)
+	_, _ = io.WriteString(w, "<html></html>")
+	// A nested copy must not be mistaken for the root entry.
+	w, err = zw.Create("nested/" + mineruResultEntry)
+	require.NoError(t, err)
+	_, _ = io.WriteString(w, testStructured)
+	require.NoError(t, zw.Close())
+
+	f := newFakeMinerU(t)
+	f.result = buf.Bytes()
+	_, err = f.provider("").ProcessImage(context.Background(), testPDF, 0)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "has no structured_content.json")
+}
+
+func TestMinerU_ReadResultLimit(t *testing.T) {
+	archive := mineruResultZip(t, testStructured)
+	n := int64(len(testStructured))
+
+	got, err := readMinerUResult(archive, n)
+	require.NoError(t, err)
+	assert.Equal(t, testStructured, string(got))
+
+	// The limit applies to the uncompressed entry, so a small, highly
+	// compressed archive cannot expand without bound.
+	_, err = readMinerUResult(archive, n-1)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeds")
 }
 
 func TestMinerU_TextAssembly(t *testing.T) {

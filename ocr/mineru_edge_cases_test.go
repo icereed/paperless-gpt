@@ -49,7 +49,7 @@ func TestMinerU_TolerantBlockDecoding(t *testing.T) {
 	assert.NotContains(t, text, "42")
 }
 
-func TestMinerU_UnexpectedJobStatus(t *testing.T) {
+func TestMinerU_UnexpectedTaskStatus(t *testing.T) {
 	for _, body := range []string{`{}`, `{"status":"weird"}`} {
 		polls := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +59,7 @@ func TestMinerU_UnexpectedJobStatus(t *testing.T) {
 		p, err := newMinerUProvider(Config{MinerUURL: srv.URL, MinerUTimeout: 30})
 		require.NoError(t, err)
 		p.pollInterval = 5 * time.Millisecond
-		_, err = p.waitForJob(context.Background(), "job_1")
+		_, err = p.waitForTask(context.Background(), "task_1")
 		srv.Close()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unexpected status")
@@ -97,13 +97,13 @@ func TestMinerU_ErrorBodyIn2xx(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestMinerU_ResolveUploadURLPathPrefix(t *testing.T) {
+func TestMinerU_ResolveServerURLPathPrefix(t *testing.T) {
 	p, err := newMinerUProvider(Config{MinerUURL: "https://proxy.example/mineru/v1/"})
 	require.NoError(t, err)
-	got, err := p.resolveUploadURL("/v1/uploads/x/content")
+	got, err := p.resolveServerURL("/v1/tasks/t/uploads/f")
 	require.NoError(t, err)
-	assert.Equal(t, "https://proxy.example/mineru/v1/uploads/x/content", got)
-	got, err = p.resolveUploadURL("https://blob.example/put?sig=1")
+	assert.Equal(t, "https://proxy.example/mineru/v1/tasks/t/uploads/f", got)
+	got, err = p.resolveServerURL("https://blob.example/put?sig=1")
 	require.NoError(t, err)
 	assert.Equal(t, "https://blob.example/put?sig=1", got)
 }

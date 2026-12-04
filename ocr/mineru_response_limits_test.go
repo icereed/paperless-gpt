@@ -61,7 +61,7 @@ func TestMinerU_LargeErrorBodyOverHTTP(t *testing.T) {
 	p, err := newMinerUProvider(Config{MinerUURL: srv.URL})
 	require.NoError(t, err)
 
-	_, err = p.request(context.Background(), "poll", http.MethodGet, srv.URL+"/v1/parse/jobs/j", nil, nil, true, false)
+	_, err = p.request(context.Background(), "poll", http.MethodGet, srv.URL+"/v1/tasks/t", nil, nil, true, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "HTTP 404")
 	assert.Less(t, len(err.Error()), mineruMaxErrBody+200)

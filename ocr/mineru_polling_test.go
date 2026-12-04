@@ -21,7 +21,7 @@ func TestMinerU_PollFailsImmediatelyOnPermanentError(t *testing.T) {
 
 			polls, cancels := f.counts()
 			assert.Equal(t, 1, polls, "a permanent 4xx must not be polled again")
-			assert.Equal(t, 0, cancels, "the server already rejected the job id")
+			assert.Equal(t, 0, cancels, "the server already rejected the task id")
 		})
 	}
 }
@@ -30,7 +30,7 @@ func TestMinerU_PollRetriesTransientErrors(t *testing.T) {
 	for _, code := range []int{429, 500, 502, 503} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			f := newFakeMinerU(t)
-			f.jobStatuses = []string{"completed"}
+			f.taskStatuses = []string{"completed"}
 			f.pollErrors = map[int]int{0: code, 1: code}
 
 			res, err := f.provider("").ProcessImage(context.Background(), testPDF, 0)
