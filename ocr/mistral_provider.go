@@ -49,6 +49,16 @@ type MistralOCRProvider struct {
 	imageMinSize *int
 	baseURL      string // empty = package defaults (mistralOCREndpoint / mistralFilesEndpoint)
 	pdfInline    bool
+	ocrTimeout   time.Duration // 0 = defaultMistralOCRTimeout
+}
+
+const defaultMistralOCRTimeout = 60 * time.Second
+
+func (p *MistralOCRProvider) requestTimeout() time.Duration {
+	if p.ocrTimeout > 0 {
+		return p.ocrTimeout
+	}
+	return defaultMistralOCRTimeout
 }
 
 func (p *MistralOCRProvider) ocrEndpoint() string {
@@ -124,6 +134,7 @@ func newMistralOCRProvider(config Config) (Provider, error) {
 		imageMinSize: config.MistralImageMinSize,
 		baseURL:      strings.TrimRight(strings.TrimSpace(config.MistralBaseURL), "/"),
 		pdfInline:    config.MistralPDFInline,
+		ocrTimeout:   time.Duration(config.MistralOCRTimeout) * time.Second,
 	}, nil
 }
 
@@ -423,7 +434,7 @@ func (p *MistralOCRProvider) processDocument(req MistralOCRRequest, logger *logr
 		"api_key_len": len(p.apiKey),
 	}).Debug("Sending OCR request")
 
-	client := &http.Client{Timeout: time.Second * 60} // Increased timeout for OCR processing
+	client := &http.Client{Timeout: p.requestTimeout()}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		logger.WithError(err).Error("OCR request failed")

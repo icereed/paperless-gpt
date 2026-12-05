@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -93,4 +94,14 @@ func TestMistralOCRProvider_CustomBaseURL_PDFUploadFailsWithoutFilesAPI(t *testi
 	// regional mock does not serve, so the upload must fail against the custom URL.
 	_, err = provider.ProcessImage(context.Background(), minimalPDF(), 1)
 	assert.Error(t, err)
+}
+
+func TestMistralOCRProvider_Timeout(t *testing.T) {
+	p, err := newMistralOCRProvider(Config{MistralAPIKey: "k"})
+	require.NoError(t, err)
+	assert.Equal(t, defaultMistralOCRTimeout, p.(*MistralOCRProvider).requestTimeout())
+
+	p, err = newMistralOCRProvider(Config{MistralAPIKey: "k", MistralOCRTimeout: 180})
+	require.NoError(t, err)
+	assert.Equal(t, 180*time.Second, p.(*MistralOCRProvider).requestTimeout())
 }

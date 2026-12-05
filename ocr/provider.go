@@ -46,6 +46,7 @@ type Config struct {
 	MistralImageMinSize *int   // Optional, min height/width (px) for a region to be extracted as an image rather than transcribed
 	MistralBaseURL      string // Optional, API base URL incl. /v1, defaults to https://api.mistral.ai/v1 (e.g. https://api.eu.mistral.ai/v1)
 	MistralPDFInline    bool   // Optional, send PDFs inline as base64 instead of via the Files API (needed for regional endpoints)
+	MistralOCRTimeout   int    // Optional, timeout in seconds for a single OCR request, defaults to 60
 
 	// Generic Vision LLM settings
 	VisionLLMMaxTokens   int
