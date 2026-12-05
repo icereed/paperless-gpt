@@ -9,16 +9,37 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/sirupsen/logrus"
 )
 
+// DefaultMistralBaseURL is the global Mistral API endpoint (no fixed processing region).
+const DefaultMistralBaseURL = "https://api.mistral.ai/v1"
+
 var (
-	mistralOCREndpoint   = "https://api.mistral.ai/v1/ocr"
-	mistralFilesEndpoint = "https://api.mistral.ai/v1/files"
+	mistralOCREndpoint   = DefaultMistralBaseURL + "/ocr"
+	mistralFilesEndpoint = DefaultMistralBaseURL + "/files"
 )
+
+// MistralBaseURLFromEnv returns the Mistral API base URL (including /v1) from
+// MISTRAL_BASE_URL, falling back to the global endpoint. Regional endpoints such
+// as https://api.eu.mistral.ai/v1 keep inference within that region.
+func MistralBaseURLFromEnv() string {
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("MISTRAL_BASE_URL")), "/"); v != "" {
+		return v
+	}
+	return DefaultMistralBaseURL
+}
+
+// MistralServerURL returns the base URL without the trailing /v1, as expected by
+// clients that append the API version themselves (e.g. langchaingo's mistral client).
+func MistralServerURL(baseURL string) string {
+	return strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1")
+}
 
 // MistralOCRProvider implements the OCR Provider interface using Mistral's OCR API
 type MistralOCRProvider struct {
@@ -26,6 +47,22 @@ type MistralOCRProvider struct {
 	model        string
 	imageLimit   *int
 	imageMinSize *int
+	baseURL      string // empty = package defaults (mistralOCREndpoint / mistralFilesEndpoint)
+	pdfInline    bool
+}
+
+func (p *MistralOCRProvider) ocrEndpoint() string {
+	if p.baseURL != "" {
+		return p.baseURL + "/ocr"
+	}
+	return mistralOCREndpoint
+}
+
+func (p *MistralOCRProvider) filesEndpoint() string {
+	if p.baseURL != "" {
+		return p.baseURL + "/files"
+	}
+	return mistralFilesEndpoint
 }
 
 // MistralOCRRequest represents the request body for the Mistral OCR API
@@ -85,6 +122,8 @@ func newMistralOCRProvider(config Config) (Provider, error) {
 		}(),
 		imageLimit:   config.MistralImageLimit,
 		imageMinSize: config.MistralImageMinSize,
+		baseURL:      strings.TrimRight(strings.TrimSpace(config.MistralBaseURL), "/"),
+		pdfInline:    config.MistralPDFInline,
 	}, nil
 }
 
@@ -109,7 +148,13 @@ func (p *MistralOCRProvider) ProcessImage(ctx context.Context, data []byte, page
 	req.ImageMinSize = p.imageMinSize
 
 	// Handle different content types appropriately
-	if mtype.String() == "application/pdf" {
+	if mtype.String() == "application/pdf" && p.pdfInline {
+		// Send the PDF inline as a base64 data URI. Avoids the Files API, which is
+		// not available on Mistral's regional endpoints, and leaves no upload behind.
+		logger.Debug("Processing PDF content via inline base64 method")
+		req.Document.Type = "document_url"
+		req.Document.DocumentURL = "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(data)
+	} else if mtype.String() == "application/pdf" {
 		logger.Debug("Processing PDF content via file upload method")
 		// For PDF content, we need to upload the file first and use document_url
 		fileID, err := p.uploadFile(data)
@@ -197,7 +242,7 @@ func (p *MistralOCRProvider) uploadFile(data []byte) (string, error) {
 		return "", err
 	}
 
-	req, err := http.NewRequest("POST", mistralFilesEndpoint, body)
+	req, err := http.NewRequest("POST", p.filesEndpoint(), body)
 	if err != nil {
 		return "", err
 	}
@@ -206,7 +251,7 @@ func (p *MistralOCRProvider) uploadFile(data []byte) (string, error) {
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
 	logger.WithFields(logrus.Fields{
-		"url":          mistralFilesEndpoint,
+		"url":          p.filesEndpoint(),
 		"content_type": writer.FormDataContentType(),
 		"body_size":    body.Len(),
 	}).Debug("Sending file upload request")
@@ -257,7 +302,7 @@ func (p *MistralOCRProvider) deleteFile(fileID string) error {
 	logger := log.WithField("file_id", fileID)
 	logger.Debug("Deleting uploaded file from Mistral")
 
-	url := fmt.Sprintf("%s/%s", mistralFilesEndpoint, fileID)
+	url := fmt.Sprintf("%s/%s", p.filesEndpoint(), fileID)
 	req, err := http.NewRequest("DELETE", url, nil)
 	if err != nil {
 		return err
@@ -293,7 +338,7 @@ func (p *MistralOCRProvider) getSignedURL(fileID string) (string, error) {
 	logger := log.WithField("file_id", fileID)
 	logger.Debug("Getting signed URL")
 
-	url := fmt.Sprintf("%s/%s/url?expiry=24", mistralFilesEndpoint, fileID)
+	url := fmt.Sprintf("%s/%s/url?expiry=24", p.filesEndpoint(), fileID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return "", err
@@ -357,10 +402,13 @@ func (p *MistralOCRProvider) processDocument(req MistralOCRRequest, logger *logr
 	if reqCopy.Document.ImageURL != "" && len(reqCopy.Document.ImageURL) > 100 {
 		reqCopy.Document.ImageURL = reqCopy.Document.ImageURL[:100] + "... [truncated]"
 	}
+	if strings.HasPrefix(reqCopy.Document.DocumentURL, "data:") && len(reqCopy.Document.DocumentURL) > 100 {
+		reqCopy.Document.DocumentURL = reqCopy.Document.DocumentURL[:100] + "... [truncated]"
+	}
 	reqLogData, _ := json.Marshal(reqCopy)
 	logger.WithField("request_body", string(reqLogData)).Debug("OCR request details")
 
-	httpReq, err := http.NewRequest("POST", mistralOCREndpoint, bytes.NewBuffer(jsonData))
+	httpReq, err := http.NewRequest("POST", p.ocrEndpoint(), bytes.NewBuffer(jsonData))
 	if err != nil {
 		return "", err
 	}
@@ -369,7 +417,7 @@ func (p *MistralOCRProvider) processDocument(req MistralOCRRequest, logger *logr
 	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
 
 	logger.WithFields(logrus.Fields{
-		"url":         mistralOCREndpoint,
+		"url":         p.ocrEndpoint(),
 		"method":      "POST",
 		"body_size":   len(jsonData),
 		"api_key_len": len(p.apiKey),

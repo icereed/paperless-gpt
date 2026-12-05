@@ -84,6 +84,8 @@ var envRegistry = []EnvVar{
 	{Name: "LOG_LEVEL", Category: "Server & container", Secret: false, Default: "info", Description: "Application log level (`info`, `debug`, `warn`, `error`)."},
 	{Name: "MANUAL_TAG", Category: "Tags & automation", Secret: false, Default: "paperless-gpt", Description: "Tag for manual processing."},
 	{Name: "MISTRAL_API_KEY", Category: "LLM", Secret: true, Default: "", Description: "Mistral API key (required if using Mistral)."},
+	{Name: "MISTRAL_BASE_URL", Category: "LLM", Secret: false, Default: "https://api.mistral.ai/v1", Description: "Mistral API base URL (incl. /v1) for the mistral LLM/vision providers and mistral_ocr. Use https://api.eu.mistral.ai/v1 or https://api.us.mistral.ai/v1 to keep processing in that region."},
+	{Name: "MISTRAL_OCR_PDF_INLINE", Category: "OCR", Secret: false, Default: "false", Description: "When true, mistral_ocr sends PDFs inline as base64 instead of uploading them via the Files API. Required with regional endpoints (no Files API there); also leaves no uploaded files behind."},
 	{Name: "MISTRAL_MODEL", Category: "OCR", Secret: false, Default: "mistral-ocr-latest", Description: "Mistral OCR model used when OCR_PROVIDER is mistral_ocr."},
 	{Name: "MISTRAL_OCR_IMAGE_LIMIT", Category: "OCR", Secret: false, Default: "", Description: "Max images Mistral OCR extracts per document when OCR_PROVIDER is mistral_ocr. Unset uses the API default."},
 	{Name: "MISTRAL_OCR_IMAGE_MIN_SIZE", Category: "OCR", Secret: false, Default: "", Description: "Min height/width (px) for a region to be extracted as an image rather than transcribed, when OCR_PROVIDER is mistral_ocr. Raise this to stop small boxed fields (e.g. handwritten form entries) from being skipped as images."},

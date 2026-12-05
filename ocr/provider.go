@@ -44,6 +44,8 @@ type Config struct {
 	MistralModel        string // Optional, defaults to "mistral-ocr-latest"
 	MistralImageLimit   *int   // Optional, max images extracted per document
 	MistralImageMinSize *int   // Optional, min height/width (px) for a region to be extracted as an image rather than transcribed
+	MistralBaseURL      string // Optional, API base URL incl. /v1, defaults to https://api.mistral.ai/v1 (e.g. https://api.eu.mistral.ai/v1)
+	MistralPDFInline    bool   // Optional, send PDFs inline as base64 instead of via the Files API (needed for regional endpoints)
 
 	// Generic Vision LLM settings
 	VisionLLMMaxTokens   int

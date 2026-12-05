@@ -400,6 +400,8 @@ func main() {
 		MistralModel:             os.Getenv("MISTRAL_MODEL"),
 		MistralImageLimit:        mistralImageLimit,
 		MistralImageMinSize:      mistralImageMinSize,
+		MistralBaseURL:           ocr.MistralBaseURLFromEnv(),
+		MistralPDFInline:         strings.EqualFold(strings.TrimSpace(os.Getenv("MISTRAL_OCR_PDF_INLINE")), "true"),
 		DoclingURL:               doclingURL,
 		DoclingImageExportMode:   doclingImageExportMode,
 		DoclingOCRPipeline:       doclingOCRPipeline,
@@ -1293,6 +1295,7 @@ func createLLM() (llms.Model, error) {
 		llm, err := mistral.New(
 			mistral.WithModel(llmModel),
 			mistral.WithAPIKey(mistralApiKey),
+			mistral.WithEndpoint(ocr.MistralServerURL(ocr.MistralBaseURLFromEnv())),
 		)
 		if err != nil {
 			return nil, err
@@ -1400,7 +1403,7 @@ func createVisionLLM() (llms.Model, error) {
 		llm, err := openai.New(
 			openai.WithToken(mistralApiKey),
 			openai.WithModel(visionLlmModel),
-			openai.WithBaseURL("https://api.mistral.ai/v1"),
+			openai.WithBaseURL(ocr.MistralBaseURLFromEnv()),
 		)
 		if err != nil {
 			return nil, err
