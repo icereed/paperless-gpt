@@ -373,6 +373,15 @@ func main() {
 		}
 	}
 
+	var mistralOCRTimeout int
+	if timeoutStr := os.Getenv("MISTRAL_OCR_TIMEOUT"); timeoutStr != "" {
+		if parsed, err := strconv.Atoi(timeoutStr); err == nil && parsed > 0 {
+			mistralOCRTimeout = parsed
+		} else {
+			log.Warnf("Invalid MISTRAL_OCR_TIMEOUT value %q: must be a positive number of seconds, using default", timeoutStr)
+		}
+	}
+
 	if val, ok := os.LookupEnv("GOOGLEAI_THINKING_BUDGET"); ok {
 		if v, err := strconv.ParseInt(val, 10, 32); err == nil {
 			if v >= math.MinInt32 && v <= math.MaxInt32 {
@@ -400,6 +409,9 @@ func main() {
 		MistralModel:             os.Getenv("MISTRAL_MODEL"),
 		MistralImageLimit:        mistralImageLimit,
 		MistralImageMinSize:      mistralImageMinSize,
+		MistralBaseURL:           ocr.MistralBaseURLFromEnv(),
+		MistralPDFInline:         strings.EqualFold(strings.TrimSpace(os.Getenv("MISTRAL_OCR_PDF_INLINE")), "true"),
+		MistralOCRTimeout:        mistralOCRTimeout,
 		DoclingURL:               doclingURL,
 		DoclingImageExportMode:   doclingImageExportMode,
 		DoclingOCRPipeline:       doclingOCRPipeline,
@@ -1293,6 +1305,7 @@ func createLLM() (llms.Model, error) {
 		llm, err := mistral.New(
 			mistral.WithModel(llmModel),
 			mistral.WithAPIKey(mistralApiKey),
+			mistral.WithEndpoint(ocr.MistralServerURL(ocr.MistralBaseURLFromEnv())),
 		)
 		if err != nil {
 			return nil, err
@@ -1400,7 +1413,7 @@ func createVisionLLM() (llms.Model, error) {
 		llm, err := openai.New(
 			openai.WithToken(mistralApiKey),
 			openai.WithModel(visionLlmModel),
-			openai.WithBaseURL("https://api.mistral.ai/v1"),
+			openai.WithBaseURL(ocr.MistralBaseURLFromEnv()),
 		)
 		if err != nil {
 			return nil, err

@@ -455,6 +455,7 @@ func createMistralClient(config Config) (llms.Model, error) {
 	return mistral.New(
 		mistral.WithModel(config.VisionLLMModel),
 		mistral.WithAPIKey(apiKey),
+		mistral.WithEndpoint(MistralServerURL(MistralBaseURLFromEnv())),
 	)
 }
 
