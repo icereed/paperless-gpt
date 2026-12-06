@@ -60,6 +60,8 @@ func scrubURLUserinfo(raw string) string {
 	start := 0
 	if i := strings.Index(raw, "://"); i >= 0 {
 		start = i + 3
+	} else if strings.HasPrefix(raw, "//") {
+		start = 2 // scheme-relative ("//user:pass@host")
 	}
 	end := len(raw)
 	if j := strings.IndexAny(raw[start:], "/?#"); j >= 0 {

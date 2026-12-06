@@ -97,6 +97,7 @@ func TestScrubURLUserinfo(t *testing.T) {
 		"https://u:p w@host/v1":   "https://***@host/v1",     // invalid userinfo
 		"https://u:p@host:abc/v1": "https://***@host:abc/v1", // invalid port
 		"u:p@host/v1":             "***@host/v1",             // missing scheme
+		"//u:p%zz@host/v1":        "//***@host/v1",           // scheme-relative, unparseable
 	} {
 		got := scrubURLUserinfo(in)
 		assert.Equal(t, want, got, in)
