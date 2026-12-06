@@ -86,4 +86,17 @@ func TestScrubURLUserinfo(t *testing.T) {
 	assert.Contains(t, scrubURLUserinfo("http://u:p@host:8000"), "host:8000")
 	// non-URL input is returned unchanged
 	assert.Equal(t, "not a url", scrubURLUserinfo("not a url"))
+	// surrounding whitespace must not bypass the scrub
+	scrubbed := scrubURLUserinfo(" https://u:secret@proxy.example/v1 ")
+	assert.NotContains(t, scrubbed, "secret")
+	assert.Equal(t, "https://***@proxy.example/v1", scrubbed)
+}
+
+func TestBuildConfigEntries_ScrubsMistralBaseURL(t *testing.T) {
+	t.Setenv("MISTRAL_BASE_URL", " https://u:secret@proxy.example/v1")
+	e := findEntry(buildConfigEntries(), "MISTRAL_BASE_URL")
+	require.NotNil(t, e)
+	assert.Equal(t, "env", e.Source)
+	assert.NotContains(t, e.Value, "secret")
+	assert.Equal(t, "https://***@proxy.example/v1", e.Value)
 }

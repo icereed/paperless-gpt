@@ -39,6 +39,7 @@ var urlEnvVars = map[string]bool{
 	"PAPERLESS_BASE_URL":   true,
 	"PAPERLESS_PUBLIC_URL": true,
 	"OPENAI_BASE_URL":      true,
+	"MISTRAL_BASE_URL":     true,
 	"OLLAMA_HOST":          true,
 	"DOCLING_URL":          true,
 }
@@ -46,7 +47,11 @@ var urlEnvVars = map[string]bool{
 // scrubURLUserinfo removes any user:password@ component from a URL so
 // credentials embedded in a connection string never reach the UI, replacing
 // it with a plain "***@" marker (url.UserPassword would percent-encode it).
+// Surrounding whitespace is trimmed first (as the consumers of these values
+// do), since url.Parse rejects a leading space and would otherwise return the
+// raw value, credentials included.
 func scrubURLUserinfo(raw string) string {
+	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
 	if err != nil || u.User == nil {
 		return raw
