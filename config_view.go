@@ -48,16 +48,27 @@ var urlEnvVars = map[string]bool{
 // credentials embedded in a connection string never reach the UI, replacing
 // it with a plain "***@" marker (url.UserPassword would percent-encode it).
 // Surrounding whitespace is trimmed first (as the consumers of these values
-// do), since url.Parse rejects a leading space and would otherwise return the
-// raw value, credentials included.
+// do). Values url.Parse rejects or reads without userinfo (bad escapes,
+// invalid ports, missing scheme) fall back to masking everything before the
+// last '@' of the authority part, so malformed input cannot leak credentials.
 func scrubURLUserinfo(raw string) string {
 	raw = strings.TrimSpace(raw)
-	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
-		return raw
+	if u, err := url.Parse(raw); err == nil && u.User != nil {
+		u.User = nil
+		return strings.Replace(u.String(), "://", "://***@", 1)
 	}
-	u.User = nil
-	return strings.Replace(u.String(), "://", "://***@", 1)
+	start := 0
+	if i := strings.Index(raw, "://"); i >= 0 {
+		start = i + 3
+	}
+	end := len(raw)
+	if j := strings.IndexAny(raw[start:], "/?#"); j >= 0 {
+		end = start + j
+	}
+	if at := strings.LastIndex(raw[start:end], "@"); at >= 0 {
+		return raw[:start] + "***@" + raw[start+at+1:]
+	}
+	return raw
 }
 
 // ocrOverrideValue returns the UI-saved override for the env vars that the OCR
