@@ -39,6 +39,7 @@ var urlEnvVars = map[string]bool{
 	"PAPERLESS_BASE_URL":   true,
 	"PAPERLESS_PUBLIC_URL": true,
 	"OPENAI_BASE_URL":      true,
+	"MISTRAL_BASE_URL":     true,
 	"OLLAMA_HOST":          true,
 	"DOCLING_URL":          true,
 }
@@ -46,13 +47,30 @@ var urlEnvVars = map[string]bool{
 // scrubURLUserinfo removes any user:password@ component from a URL so
 // credentials embedded in a connection string never reach the UI, replacing
 // it with a plain "***@" marker (url.UserPassword would percent-encode it).
+// Surrounding whitespace is trimmed first (as the consumers of these values
+// do). Values url.Parse rejects or reads without userinfo (bad escapes,
+// invalid ports, missing scheme) fall back to masking everything before the
+// last '@' of the authority part, so malformed input cannot leak credentials.
 func scrubURLUserinfo(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
-		return raw
+	raw = strings.TrimSpace(raw)
+	if u, err := url.Parse(raw); err == nil && u.User != nil {
+		u.User = nil
+		return strings.Replace(u.String(), "://", "://***@", 1)
 	}
-	u.User = nil
-	return strings.Replace(u.String(), "://", "://***@", 1)
+	start := 0
+	if i := strings.Index(raw, "://"); i >= 0 {
+		start = i + 3
+	} else if strings.HasPrefix(raw, "//") {
+		start = 2 // scheme-relative ("//user:pass@host")
+	}
+	end := len(raw)
+	if j := strings.IndexAny(raw[start:], "/?#"); j >= 0 {
+		end = start + j
+	}
+	if at := strings.LastIndex(raw[start:end], "@"); at >= 0 {
+		return raw[:start] + "***@" + raw[start+at+1:]
+	}
+	return raw
 }
 
 // ocrOverrideValue returns the UI-saved override for the env vars that the OCR

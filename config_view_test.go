@@ -86,4 +86,32 @@ func TestScrubURLUserinfo(t *testing.T) {
 	assert.Contains(t, scrubURLUserinfo("http://u:p@host:8000"), "host:8000")
 	// non-URL input is returned unchanged
 	assert.Equal(t, "not a url", scrubURLUserinfo("not a url"))
+	// surrounding whitespace must not bypass the scrub
+	scrubbed := scrubURLUserinfo(" https://u:secret@proxy.example/v1 ")
+	assert.NotContains(t, scrubbed, "secret")
+	assert.Equal(t, "https://***@proxy.example/v1", scrubbed)
+
+	// values url.Parse rejects or misreads must not leak credentials either
+	for in, want := range map[string]string{
+		"https://u:p%zz@host/v1":  "https://***@host/v1",     // invalid escape
+		"https://u:p w@host/v1":   "https://***@host/v1",     // invalid userinfo
+		"https://u:p@host:abc/v1": "https://***@host:abc/v1", // invalid port
+		"u:p@host/v1":             "***@host/v1",             // missing scheme
+		"//u:p%zz@host/v1":        "//***@host/v1",           // scheme-relative, unparseable
+	} {
+		got := scrubURLUserinfo(in)
+		assert.Equal(t, want, got, in)
+		assert.NotContains(t, got, "u:p", in)
+	}
+	// an '@' outside the authority part is left alone
+	assert.Equal(t, "https://host/v1?x=a@b", scrubURLUserinfo("https://host/v1?x=a@b"))
+}
+
+func TestBuildConfigEntries_ScrubsMistralBaseURL(t *testing.T) {
+	t.Setenv("MISTRAL_BASE_URL", " https://u:secret@proxy.example/v1")
+	e := findEntry(buildConfigEntries(), "MISTRAL_BASE_URL")
+	require.NotNil(t, e)
+	assert.Equal(t, "env", e.Source)
+	assert.NotContains(t, e.Value, "secret")
+	assert.Equal(t, "https://***@proxy.example/v1", e.Value)
 }
