@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -498,16 +500,21 @@ func (m *mockPaperlessClient) GetDocumentThumbnail(ctx context.Context, document
 func (m *mockPaperlessClient) SearchDocuments(ctx context.Context, query string, pageSize int) ([]Document, error) {
 	return nil, nil
 }
-func (m *mockPaperlessClient) FindDocumentIDsByReference(ctx context.Context, reference string, limit int) ([]int, error) {
+func (m *mockPaperlessClient) FindDocumentIDsByReference(ctx context.Context, reference string, excludeID, maxMatches int) ([]int, bool, error) {
 	m.ReferenceLookups = append(m.ReferenceLookups, reference)
 	if m.ReferenceError != nil {
-		return nil, m.ReferenceError
+		return nil, false, m.ReferenceError
 	}
-	ids := m.ReferenceMatches[reference]
-	if len(ids) > limit {
-		ids = ids[:limit]
+	var ids []int
+	for _, id := range m.ReferenceMatches[reference] {
+		if id != excludeID {
+			ids = append(ids, id)
+		}
 	}
-	return ids, nil
+	if len(ids) > maxMatches {
+		return nil, true, nil
+	}
+	return ids, false, nil
 }
 func (m *mockPaperlessClient) GetDocumentPageImage(ctx context.Context, documentID int, pageIndex int) ([]byte, error) {
 	return nil, nil
@@ -681,6 +688,22 @@ func TestGetSuggestedCustomFields_DocumentLink(t *testing.T) {
 			name:             "reference matching too many documents is too generic",
 			llmValue:         `["0002058"]`,
 			referenceMatches: map[string][]int{"0002058": {1, 2, 3, 4, 5, 6}},
+		},
+		{
+			name:             "reference without a digit is not a document identifier",
+			llmValue:         `["Zahlungsdiensteaufsichtsgesetz"]`,
+			referenceMatches: map[string][]int{"Zahlungsdiensteaufsichtsgesetz": {412}},
+		},
+		{
+			name:             "short number made of digits alone is not linked",
+			llmValue:         `["1772"]`,
+			referenceMatches: map[string][]int{"1772": {412}},
+		},
+		{
+			name:             "five-digit number is linked",
+			llmValue:         `["47110"]`,
+			referenceMatches: map[string][]int{"47110": {412}},
+			wantLinks:        []int{412},
 		},
 		{
 			name:             "too short reference is not looked up",
@@ -1133,5 +1156,40 @@ func usePromptsSandbox(t *testing.T, prompts map[string]string) {
 	require.NoError(t, os.MkdirAll("prompts", 0o755))
 	for name, content := range prompts {
 		require.NoError(t, os.WriteFile(filepath.Join("prompts", name), []byte(content), 0o644))
+	}
+}
+
+// A prompt in prompts/ that is still an earlier default was never customised
+// and gets the current default; a customised prompt is left alone.
+func TestLoadTemplatesUpdatesOutdatedDefaults(t *testing.T) {
+	const outdated = "an earlier default custom field prompt {{ .CustomFieldsXML }}"
+	sum := sha256.Sum256([]byte(outdated))
+	previous := previousDefaultPrompts
+	previousDefaultPrompts = map[string][]string{"custom_field_prompt.tmpl": {hex.EncodeToString(sum[:])}}
+	t.Cleanup(func() { previousDefaultPrompts = previous })
+
+	usePromptsSandbox(t, map[string]string{
+		"custom_field_prompt.tmpl": outdated,
+		"title_prompt.tmpl":        "my own title prompt {{ .Content }}",
+	})
+	require.NoError(t, loadTemplates())
+
+	current, err := os.ReadFile("default_prompts/custom_field_prompt.tmpl")
+	require.NoError(t, err)
+	got, err := os.ReadFile("prompts/custom_field_prompt.tmpl")
+	require.NoError(t, err)
+	assert.Equal(t, string(current), string(got), "the outdated default is replaced")
+
+	got, err = os.ReadFile("prompts/title_prompt.tmpl")
+	require.NoError(t, err)
+	assert.Equal(t, "my own title prompt {{ .Content }}", string(got), "a customised prompt is kept")
+}
+
+func TestPreviousDefaultPromptsAreForExistingPrompts(t *testing.T) {
+	for name, sums := range previousDefaultPrompts {
+		current, err := os.ReadFile(filepath.Join("default_prompts", name))
+		require.NoError(t, err, "history entry for a prompt that no longer exists: %s", name)
+		sum := sha256.Sum256(current)
+		assert.NotContains(t, sums, hex.EncodeToString(sum[:]), "%s: the current default must not be listed as outdated", name)
 	}
 }
