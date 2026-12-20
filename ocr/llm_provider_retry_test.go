@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"testing"
 	"time"
 
+	mistral "github.com/bencouture/mistralai-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/tmc/langchaingo/llms"
 )
@@ -62,6 +64,26 @@ func TestProcessImage_RetriesTransientErrors(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "ocr text", result.Text)
 	assert.Equal(t, 3, llm.calls)
+}
+
+func TestProcessImage_RetriesMistralErrors(t *testing.T) {
+	t.Setenv("VISION_LLM_MAX_RETRIES", "2")
+	t.Setenv("VISION_LLM_BACKOFF_MAX_WAIT", "1ms")
+	llm := &fakeVisionLLM{errs: []error{fmt.Errorf("wrapped: %w", &mistral.APIError{StatusCode: 429}), &mistral.APIError{StatusCode: 503}}}
+	result, err := retryTestProvider(llm).ProcessImage(context.Background(), testJPEG(t), 1)
+	assert.NoError(t, err)
+	if assert.NotNil(t, result) {
+		assert.Equal(t, "ocr text", result.Text)
+	}
+	assert.Equal(t, 3, llm.calls)
+}
+
+func TestProcessImage_NonRetryableMistralErrorFailsFast(t *testing.T) {
+	t.Setenv("VISION_LLM_MAX_RETRIES", "2")
+	llm := &fakeVisionLLM{errs: []error{&mistral.APIError{StatusCode: 400}}}
+	_, err := retryTestProvider(llm).ProcessImage(context.Background(), testJPEG(t), 1)
+	assert.Error(t, err)
+	assert.Equal(t, 1, llm.calls)
 }
 
 func TestProcessImage_NonTransientErrorFailsFast(t *testing.T) {
