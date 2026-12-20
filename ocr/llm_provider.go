@@ -18,11 +18,12 @@ import (
 
 	_ "image/jpeg"
 
+	mistral "github.com/bencouture/mistralai-go"
+	mistralLangchain "github.com/bencouture/mistralai-go/langchain"
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/sirupsen/logrus"
 	"github.com/tmc/langchaingo/llms"
 	"github.com/tmc/langchaingo/llms/anthropic"
-	"github.com/tmc/langchaingo/llms/mistral"
 	"github.com/tmc/langchaingo/llms/ollama"
 	"github.com/tmc/langchaingo/llms/openai"
 	"paperless-gpt/sanitize"
@@ -452,10 +453,7 @@ func createMistralClient(config Config) (llms.Model, error) {
 	if apiKey == "" {
 		return nil, fmt.Errorf("Mistral API key is not set")
 	}
-	return mistral.New(
-		mistral.WithModel(config.VisionLLMModel),
-		mistral.WithAPIKey(apiKey),
-	)
+	return mistralLangchain.New(apiKey, config.VisionLLMModel, mistral.WithHTTPClient(&http.Client{Timeout: 2 * time.Minute}))
 }
 
 // createAnthropicClient creates a new Anthropic vision model client

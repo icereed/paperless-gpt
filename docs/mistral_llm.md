@@ -4,7 +4,7 @@ This guide covers how to use Mistral AI's dedicated OCR service in paperless-gpt
 
 ## Overview
 
-Mistral AI provides a purpose-built OCR endpoint optimized for document processing. Unlike other providers, the Mistral LLM interface in the underlying library does not currently support image uploads, so only the dedicated OCR provider is available.
+Use `OCR_PROVIDER=mistral_ocr` for the dedicated document OCR endpoint described below. To send page images to a vision model through chat completions, set `OCR_PROVIDER=llm`, `VISION_LLM_PROVIDER=mistral`, and `VISION_LLM_MODEL` to a Mistral model that accepts images. Both modes use `MISTRAL_API_KEY`.
 
 ## OCR Capabilities
 

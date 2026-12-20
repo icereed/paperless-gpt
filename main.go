@@ -23,12 +23,13 @@ import (
 	"math"
 
 	"github.com/Masterminds/sprig/v3"
+	mistral "github.com/bencouture/mistralai-go"
+	mistralLangchain "github.com/bencouture/mistralai-go/langchain"
 	"github.com/fatih/color"
 	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 	"github.com/tmc/langchaingo/llms"
 	"github.com/tmc/langchaingo/llms/anthropic"
-	"github.com/tmc/langchaingo/llms/mistral"
 	"github.com/tmc/langchaingo/llms/ollama"
 	"github.com/tmc/langchaingo/llms/openai"
 	"gorm.io/gorm"
@@ -1290,10 +1291,7 @@ func createLLM() (llms.Model, error) {
 		if mistralApiKey == "" {
 			return nil, fmt.Errorf("Mistral API key is not set")
 		}
-		llm, err := mistral.New(
-			mistral.WithModel(llmModel),
-			mistral.WithAPIKey(mistralApiKey),
-		)
+		llm, err := mistralLangchain.New(mistralApiKey, llmModel, mistral.WithHTTPClient(&http.Client{Timeout: 2 * time.Minute}))
 		if err != nil {
 			return nil, err
 		}
@@ -1397,11 +1395,7 @@ func createVisionLLM() (llms.Model, error) {
 		if mistralApiKey == "" {
 			return nil, fmt.Errorf("Mistral API key is not set")
 		}
-		llm, err := openai.New(
-			openai.WithToken(mistralApiKey),
-			openai.WithModel(visionLlmModel),
-			openai.WithBaseURL("https://api.mistral.ai/v1"),
-		)
+		llm, err := mistralLangchain.New(mistralApiKey, visionLlmModel, mistral.WithHTTPClient(&http.Client{Timeout: 2 * time.Minute}))
 		if err != nil {
 			return nil, err
 		}

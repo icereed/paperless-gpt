@@ -5,9 +5,10 @@ go 1.27.1
 require (
 	cloud.google.com/go/documentai v1.50.0
 	github.com/Masterminds/sprig/v3 v3.3.0
+	github.com/bencouture/mistralai-go v1.4.2
 	github.com/disintegration/imaging v1.6.2
 	github.com/fatih/color v1.19.0
-	github.com/gabriel-vasile/mimetype v1.4.15
+	github.com/gabriel-vasile/mimetype v1.4.17
 	github.com/gardar/ocrchestra v0.0.0-20250521145628-aaae7e4d40e9
 	github.com/gin-gonic/gin v1.12.0
 	github.com/google/uuid v1.6.0
@@ -46,7 +47,6 @@ require (
 	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/dlclark/regexp2 v1.11.5 // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
-	github.com/gage-technologies/mistral-go v1.1.0 // indirect
 	github.com/gin-contrib/sse v1.1.0 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
