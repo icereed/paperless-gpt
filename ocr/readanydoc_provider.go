@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -16,6 +17,9 @@ import (
 	"github.com/hashicorp/go-retryablehttp"
 	"github.com/sirupsen/logrus"
 )
+
+// errReadAnyDocBody marks a response that was cut off while being read
+var errReadAnyDocBody = errors.New("error reading response body")
 
 // readAnyDocDefaultTimeout bounds one document or page. It is generous because
 // pages typically take 20-50 seconds and whole_pdf mode sends every page at once.
@@ -196,7 +200,12 @@ func (p *ReadAnyDocProvider) parse(ctx context.Context, fileID string) (*readAny
 			return nil, err
 		}
 		parsed.Result = readAnyDocResult{}
-		if err := p.do(ctx, p.httpClient, http.MethodGet, resultURL, "", nil, &parsed.Result); err != nil {
+		// httpClient retries failed requests, but not a download cut off midway
+		err = p.do(ctx, p.httpClient, http.MethodGet, resultURL, "", nil, &parsed.Result)
+		for retry := 0; retry < 3 && errors.Is(err, errReadAnyDocBody) && ctx.Err() == nil; retry++ {
+			err = p.do(ctx, p.httpClient, http.MethodGet, resultURL, "", nil, &parsed.Result)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("error fetching ReadAnyDoc result: %w", err)
 		}
 	}
@@ -250,7 +259,7 @@ func (p *ReadAnyDocProvider) do(ctx context.Context, client *retryablehttp.Clien
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("error reading response body: %w", err)
+		return fmt.Errorf("%w: %w", errReadAnyDocBody, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(respBody))
@@ -273,7 +282,8 @@ var (
 // readAnyDocUnreadPage returns the reason if a page has no text because reading
 // it failed (model error or refusal), or "" if there is no such page. The server
 // answers 200 in that case, so an incomplete document would otherwise be stored.
-// A page whose final attempt succeeded but found no text is blank, not failed.
+// A page whose final attempt succeeded but found no text is blank, not failed,
+// unless a model refused it.
 func readAnyDocUnreadPage(warnings []string) string {
 	for _, warning := range warnings {
 		m := readAnyDocEmptyRead.FindStringSubmatch(warning)
@@ -281,7 +291,7 @@ func readAnyDocUnreadPage(warnings []string) string {
 			continue
 		}
 		prefix := "read: page " + m[1] + ": "
-		failure, blank := "", false
+		failure, refusal, blank := "", "", false
 		for _, w := range warnings {
 			if !strings.HasPrefix(w, prefix) {
 				continue
@@ -292,9 +302,14 @@ func readAnyDocUnreadPage(warnings []string) string {
 				} else if last[1] == "empty" {
 					blank = true
 				}
-			} else if strings.Contains(w, " failed (") || strings.Contains(w, "content filtering") {
+			} else if strings.Contains(w, "content filtering") {
+				refusal = w
+			} else if strings.Contains(w, " failed (") {
 				failure = w
 			}
+		}
+		if refusal != "" {
+			return refusal
 		}
 		if failure != "" && !blank {
 			return failure
