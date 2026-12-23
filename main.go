@@ -405,6 +405,8 @@ func main() {
 		DoclingOCRPipeline:       doclingOCRPipeline,
 		DoclingOCREngine:         doclingOCREngine,
 		DoclingOutputFormat:      doclingOutputFormat,
+		ReadAnyDocURL:            os.Getenv("READANYDOC_URL"),
+		ReadAnyDocAPIKey:         os.Getenv("READANYDOC_API_KEY"),
 		EnableHOCR:               true, // Always generate hOCR struct if provider supports it
 		VisionLLMMaxTokens:       visionLlmMaxTokens,
 		VisionLLMTemperature:     visionLlmTemperature,
@@ -412,6 +414,15 @@ func main() {
 		OllamaContextLength:      ollamaContextLength,
 		GoogleAIAPIKey:           os.Getenv("GOOGLEAI_API_KEY"),
 		GoogleAIThinkingBudget:   googleThinkingBudget,
+	}
+
+	// Parse ReadAnyDoc timeout if set
+	if value := os.Getenv("READANYDOC_TIMEOUT_SECONDS"); value != "" {
+		if timeout, err := strconv.Atoi(value); err == nil && timeout > 0 {
+			ocrConfig.ReadAnyDocTimeout = timeout
+		} else {
+			log.Warnf("Invalid READANYDOC_TIMEOUT_SECONDS value: %q, using default", value)
+		}
 	}
 
 	// Parse Azure timeout if set
@@ -767,6 +778,7 @@ func validateOCRProviderModeCompatibility(provider, mode, visionProvider string)
 		"google_docai": {"image", "pdf", "whole_pdf"}, // Google Document AI supports all modes
 		"mistral_ocr":  {"image", "pdf", "whole_pdf"}, // Mistral OCR supports all modes
 		"docling":      {"image", "pdf", "whole_pdf"}, // Docling supports image and PDF modes
+		"readanydoc":   {"image", "pdf", "whole_pdf"}, // ReadAnyDoc supports all modes
 	}
 
 	// Google Gemini API natively handles PDF documents
@@ -872,6 +884,10 @@ func validateOrDefaultEnvVars() {
 		if azureDocAIKey == "" {
 			log.Fatal("Please set the AZURE_DOCAI_KEY environment variable for Azure provider")
 		}
+	}
+
+	if ocrProvider == "readanydoc" && os.Getenv("READANYDOC_URL") == "" {
+		log.Fatal("Please set the READANYDOC_URL environment variable for ReadAnyDoc provider")
 	}
 
 	if ocrProvider == "docling" {

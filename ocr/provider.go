@@ -81,6 +81,11 @@ type Config struct {
 	DoclingOCREngine       string // Optional, defaults to "easyocr", if DoclingOCRPipeline == "standard"
 	DoclingOutputFormat    string // Optional, "md" (default) or "text"
 
+	// ReadAnyDoc settings
+	ReadAnyDocURL     string
+	ReadAnyDocAPIKey  string // Optional, only needed when the server sets READANYDOC_API_KEY
+	ReadAnyDocTimeout int    // Optional, seconds per page or whole PDF, defaults to 1800
+
 	// OCR output options
 	EnableHOCR     bool   // Whether to generate hOCR data if supported by the provider
 	HOCROutputPath string // Where to save hOCR output files
@@ -144,6 +149,13 @@ func NewProvider(config Config) (Provider, error) {
 
 		log.WithField("url", config.DoclingURL).Info("Using Docling provider")
 		return newDoclingProvider(config)
+
+	case "readanydoc":
+		if config.ReadAnyDocURL == "" {
+			return nil, fmt.Errorf("missing required ReadAnyDoc configuration (READANYDOC_URL)")
+		}
+		log.WithField("url", readAnyDocLogURL(config.ReadAnyDocURL)).Info("Using ReadAnyDoc provider")
+		return newReadAnyDocProvider(config)
 
 	case "mistral_ocr":
 		if config.MistralAPIKey == "" {
