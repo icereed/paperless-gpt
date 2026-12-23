@@ -1,14 +1,18 @@
 package ocr
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,7 +107,7 @@ func TestReadAnyDocProvider_Errors(t *testing.T) {
 		wantParseHits int32
 	}{
 		{"server error is not retried", 500, `{"detail":"model failed"}`, "status 500", 1},
-		{"unavailable is retried", 503, "busy", "status 503", 4},
+		{"unavailable is not retried", 503, "busy", "status 503", 1},
 		{"unauthorized", 401, "no key", "status 401", 1},
 		{"invalid JSON", 200, "not json", "error parsing JSON", 1},
 	}
@@ -128,4 +132,82 @@ func TestReadAnyDocProvider_Errors(t *testing.T) {
 			assert.Equal(t, tt.wantParseHits, hits.Load())
 		})
 	}
+}
+
+func TestReadAnyDocProvider_UploadIsRetried(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	_, err := newTestReadAnyDocProvider(t, server.URL, "").ProcessImage(context.Background(), []byte("%PDF-"), 1)
+	assert.ErrorContains(t, err, "status 503")
+	assert.Equal(t, int32(4), hits.Load())
+}
+
+func TestReadAnyDocProvider_Timeout(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/upload" {
+			io.WriteString(w, `{"file_id":"reducto://abc"}`)
+			return
+		}
+		<-release
+	}))
+	defer server.Close()
+	defer close(release)
+
+	p := newTestReadAnyDocProvider(t, server.URL, "")
+	assert.Equal(t, readAnyDocDefaultTimeout, p.timeout)
+	p.timeout = 200 * time.Millisecond
+	_, err := p.ProcessImage(context.Background(), []byte("%PDF-"), 1)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestReadAnyDocProvider_RefusesRedirectToAnotherServer(t *testing.T) {
+	var leaked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked.Add(1)
+	}))
+	defer other.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+
+	_, err := newTestReadAnyDocProvider(t, server.URL, "secret").ProcessImage(context.Background(), []byte("%PDF-"), 1)
+	assert.ErrorContains(t, err, "refusing redirect")
+	assert.Zero(t, leaked.Load())
+}
+
+func TestReadAnyDocProvider_URLCredentialsStayOutOfLogsAndErrors(t *testing.T) {
+	var logs bytes.Buffer
+	previousOut, previousLevel := log.Out, log.GetLevel()
+	log.SetOutput(&logs)
+	log.SetLevel(logrus.DebugLevel)
+	defer func() {
+		log.SetOutput(previousOut)
+		log.SetLevel(previousLevel)
+	}()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	withCredentials := strings.Replace(server.URL, "http://", "http://user:hunter2@", 1)
+
+	provider, err := NewProvider(Config{Provider: "readanydoc", ReadAnyDocURL: withCredentials})
+	require.NoError(t, err)
+	_, err = provider.ProcessImage(context.Background(), []byte("%PDF-"), 1)
+	require.Error(t, err)
+
+	assert.NotEmpty(t, logs.String())
+	assert.NotContains(t, logs.String(), "hunter2")
+	assert.NotContains(t, err.Error(), "hunter2")
+
+	_, err = NewProvider(Config{Provider: "readanydoc", ReadAnyDocURL: "user:hunter2@host"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "hunter2")
 }

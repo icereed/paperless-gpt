@@ -118,6 +118,7 @@ var envRegistry = []EnvVar{
 	{Name: "PGID", Category: "Server & container", Secret: false, Default: "10001", Description: "Group ID to run the container as. See Running as a Non-Root User."},
 	{Name: "PUID", Category: "Server & container", Secret: false, Default: "10001", Description: "User ID to run the container as. See Running as a Non-Root User."},
 	{Name: "READANYDOC_API_KEY", Category: "OCR", Secret: true, Default: "", Description: "API key of the ReadAnyDoc server. Only needed if the server itself was started with `READANYDOC_API_KEY`."},
+	{Name: "READANYDOC_TIMEOUT_SECONDS", Category: "OCR", Secret: false, Default: "1800", Description: "ReadAnyDoc timeout in seconds, for one page or for the whole document in `whole_pdf` mode."},
 	{Name: "READANYDOC_URL", Category: "OCR", Secret: false, Default: "", Description: "URL of the ReadAnyDoc server instance. Required if OCR_PROVIDER is `readanydoc`."},
 	{Name: "REMOVE_FROM_CONTENT", Category: "Processing & limits", Secret: false, Default: "", Description: "Comma-separated list of literal strings removed from document content before it is sent to the LLM for suggestions/analysis. Useful for stripping boilerplate (e.g. scanner watermarks) that confuses the model."},
 	{Name: "REMOVE_FROM_CONTENT_REGEX", Category: "Processing & limits", Secret: false, Default: "", Description: "Semicolon-separated list of regular expressions removed from document content before it is sent to the LLM. Invalid patterns cause a startup error."},

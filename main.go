@@ -416,6 +416,15 @@ func main() {
 		GoogleAIThinkingBudget:   googleThinkingBudget,
 	}
 
+	// Parse ReadAnyDoc timeout if set
+	if value := os.Getenv("READANYDOC_TIMEOUT_SECONDS"); value != "" {
+		if timeout, err := strconv.Atoi(value); err == nil && timeout > 0 {
+			ocrConfig.ReadAnyDocTimeout = timeout
+		} else {
+			log.Warnf("Invalid READANYDOC_TIMEOUT_SECONDS value: %q, using default", value)
+		}
+	}
+
 	// Parse Azure timeout if set
 	if azureDocAITimeout != "" {
 		if timeout, err := strconv.Atoi(azureDocAITimeout); err == nil {

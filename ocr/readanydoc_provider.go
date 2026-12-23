@@ -16,42 +16,76 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// readAnyDocDefaultTimeout bounds one document or page. It is generous because
+// pages typically take 20-50 seconds and whole_pdf mode sends every page at once.
+const readAnyDocDefaultTimeout = 30 * time.Minute
+
 // ReadAnyDocProvider implements OCR using a self-hosted ReadAnyDoc server
 // (https://github.com/arpitpatel25/ReadAnyDoc, `readanydoc serve`).
 type ReadAnyDocProvider struct {
-	baseURL    string
-	apiKey     string
+	baseURL string
+	apiKey  string
+	timeout time.Duration
+	// httpClient retries; it is used for uploads and for fetching results.
 	httpClient *retryablehttp.Client
+	// parseClient never retries: the server may already have started a model
+	// run when a request fails, and another attempt could be billed again.
+	parseClient *retryablehttp.Client
 }
 
 // newReadAnyDocProvider creates a new ReadAnyDoc OCR provider
 func newReadAnyDocProvider(config Config) (*ReadAnyDocProvider, error) {
-	logger := log.WithField("url", config.ReadAnyDocURL)
+	base, err := url.Parse(config.ReadAnyDocURL)
+	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") {
+		// The value is left out of the error since it may contain credentials
+		return nil, fmt.Errorf("invalid READANYDOC_URL: expected http(s)://host[:port]")
+	}
+	logger := log.WithField("url", readAnyDocLogURL(config.ReadAnyDocURL))
 	logger.Info("Creating new ReadAnyDoc provider")
 
-	client := retryablehttp.NewClient()
-	client.RetryMax = 3
-	client.RetryWaitMin = 1 * time.Second
-	client.RetryWaitMax = 10 * time.Second
-	client.CheckRetry = readAnyDocRetryPolicy
-	client.ErrorHandler = retryablehttp.PassthroughErrorHandler
-	client.Logger = logger
+	timeout := readAnyDocDefaultTimeout
+	if config.ReadAnyDocTimeout > 0 {
+		timeout = time.Duration(config.ReadAnyDocTimeout) * time.Second
+	}
+
+	newClient := func(retries int) *retryablehttp.Client {
+		client := retryablehttp.NewClient()
+		client.RetryMax = retries
+		client.RetryWaitMin = 1 * time.Second
+		client.RetryWaitMax = 10 * time.Second
+		client.ErrorHandler = retryablehttp.PassthroughErrorHandler
+		client.Logger = logger
+		// Never follow a redirect to another origin, so the API key and the
+		// document only ever go to the configured server.
+		client.HTTPClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != base.Scheme || req.URL.Host != base.Host {
+				return fmt.Errorf("refusing redirect to a different server")
+			}
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			return nil
+		}
+		return client
+	}
 
 	return &ReadAnyDocProvider{
-		baseURL:    strings.TrimRight(config.ReadAnyDocURL, "/"),
-		apiKey:     config.ReadAnyDocAPIKey,
-		httpClient: client,
+		baseURL:     strings.TrimRight(config.ReadAnyDocURL, "/"),
+		apiKey:      config.ReadAnyDocAPIKey,
+		timeout:     timeout,
+		httpClient:  newClient(3),
+		parseClient: newClient(0),
 	}, nil
 }
 
-// readAnyDocRetryPolicy retries when the server is unreachable or overloaded.
-// A plain 500 is not retried: the page has already been sent to the server's
-// model by then, and each further attempt could be billed again.
-func readAnyDocRetryPolicy(ctx context.Context, resp *http.Response, err error) (bool, error) {
-	if err == nil && resp != nil && resp.StatusCode == http.StatusInternalServerError {
-		return false, nil
+// readAnyDocLogURL returns the URL without any user:password@ part, for logs.
+func readAnyDocLogURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(invalid URL)"
 	}
-	return retryablehttp.DefaultRetryPolicy(ctx, resp, err)
+	u.User = nil
+	return u.String()
 }
 
 // ProcessImage uploads the page image, single-page PDF or whole PDF to the
@@ -59,10 +93,14 @@ func readAnyDocRetryPolicy(ctx context.Context, resp *http.Response, err error) 
 func (p *ReadAnyDocProvider) ProcessImage(ctx context.Context, imageContent []byte, pageNumber int) (*OCRResult, error) {
 	logger := log.WithFields(logrus.Fields{
 		"provider": "readanydoc",
-		"url":      p.baseURL,
+		"url":      readAnyDocLogURL(p.baseURL),
 		"page":     pageNumber,
 	})
 	logger.Debug("Starting ReadAnyDoc processing")
+
+	// One deadline covers upload, parse and fetching the result
+	ctx, cancel := context.WithTimeout(ctx, p.timeout)
+	defer cancel()
 
 	fileID, err := p.upload(ctx, imageContent)
 	if err != nil {
@@ -115,7 +153,7 @@ func (p *ReadAnyDocProvider) upload(ctx context.Context, content []byte) (string
 	var uploaded struct {
 		FileID string `json:"file_id"`
 	}
-	if err := p.do(ctx, http.MethodPost, p.baseURL+"/upload", writer.FormDataContentType(), body.Bytes(), &uploaded); err != nil {
+	if err := p.do(ctx, p.httpClient, http.MethodPost, p.baseURL+"/upload", writer.FormDataContentType(), body.Bytes(), &uploaded); err != nil {
 		return "", fmt.Errorf("error uploading to ReadAnyDoc: %w", err)
 	}
 	if uploaded.FileID == "" {
@@ -135,7 +173,7 @@ func (p *ReadAnyDocProvider) parse(ctx context.Context, fileID string) (*readAny
 	}
 
 	var parsed readAnyDocParseResponse
-	if err := p.do(ctx, http.MethodPost, p.baseURL+"/parse", "application/json", reqBody, &parsed); err != nil {
+	if err := p.do(ctx, p.parseClient, http.MethodPost, p.baseURL+"/parse", "application/json", reqBody, &parsed); err != nil {
 		return nil, fmt.Errorf("error parsing with ReadAnyDoc: %w", err)
 	}
 
@@ -146,7 +184,7 @@ func (p *ReadAnyDocProvider) parse(ctx context.Context, fileID string) (*readAny
 			return nil, err
 		}
 		parsed.Result = readAnyDocResult{}
-		if err := p.do(ctx, http.MethodGet, resultURL, "", nil, &parsed.Result); err != nil {
+		if err := p.do(ctx, p.httpClient, http.MethodGet, resultURL, "", nil, &parsed.Result); err != nil {
 			return nil, fmt.Errorf("error fetching ReadAnyDoc result: %w", err)
 		}
 	}
@@ -172,7 +210,7 @@ func (p *ReadAnyDocProvider) resultURL(raw string) (string, error) {
 }
 
 // do sends a request and decodes the JSON response into out.
-func (p *ReadAnyDocProvider) do(ctx context.Context, method, target, contentType string, body []byte, out any) error {
+func (p *ReadAnyDocProvider) do(ctx context.Context, client *retryablehttp.Client, method, target, contentType string, body []byte, out any) error {
 	var rawBody any
 	if body != nil {
 		rawBody = body
@@ -189,7 +227,7 @@ func (p *ReadAnyDocProvider) do(ctx context.Context, method, target, contentType
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 
-	resp, err := p.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("error sending request: %w", err)
 	}

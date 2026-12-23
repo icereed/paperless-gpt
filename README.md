@@ -309,6 +309,7 @@ services:
       # OCR_PROVIDER: 'readanydoc'           # Use a ReadAnyDoc server
       # READANYDOC_URL: 'http://your-readanydoc-server:8000' # URL of your ReadAnyDoc instance
       # READANYDOC_API_KEY: "" # Optional, only if the server requires a key
+      # READANYDOC_TIMEOUT_SECONDS: "1800" # Optional, defaults to 1800 seconds
 
 
       AUTO_OCR_TAG: "paperless-gpt-ocr-auto" # Optional, default: paperless-gpt-ocr-auto
@@ -484,6 +485,7 @@ paperless-gpt supports four different OCR providers, each with unique strengths 
   OCR_PROVIDER: "readanydoc"
   READANYDOC_URL: "http://your-readanydoc-server:8000" # started with `readanydoc serve`
   READANYDOC_API_KEY: "" # Optional, only if the server was started with READANYDOC_API_KEY
+  READANYDOC_TIMEOUT_SECONDS: "1800" # Optional, per page (or per document in whole_pdf mode)
   ```
 
 ## OCR Processing Modes
@@ -747,6 +749,7 @@ For best results with the enhanced OCR features:
 | `DOCLING_OUTPUT_FORMAT`             | Output format requested from Docling (`to_formats`): `md` (Markdown, keeps tables and headings) or `text` (plain text). Optional; defaults to `md`.                                           | No       | md                         |
 | `READANYDOC_URL`                    | URL of the ReadAnyDoc server instance. Required if OCR_PROVIDER is `readanydoc`.                                                                                                              | Cond.    |                            |
 | `READANYDOC_API_KEY`                | API key of the ReadAnyDoc server. Only needed if the server itself was started with `READANYDOC_API_KEY`.                                                                                     | No       |                            |
+| `READANYDOC_TIMEOUT_SECONDS`        | ReadAnyDoc timeout in seconds, for one page or for the whole document in `whole_pdf` mode.                                                                                                    | No       | 1800                       |
 | `CREATE_LOCAL_HOCR`                 | Whether to save hOCR files locally.                                                                                                                                                           | No       | false                      |
 | `LOCAL_HOCR_PATH`                   | Path where hOCR files will be saved when hOCR generation is enabled.                                                                                                                          | No       | /app/hocr                  |
 | `CREATE_LOCAL_PDF`                  | Whether to save enhanced PDFs locally.                                                                                                                                                        | No       | false                      |
