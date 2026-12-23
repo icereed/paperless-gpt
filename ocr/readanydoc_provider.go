@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -17,9 +16,6 @@ import (
 	"github.com/hashicorp/go-retryablehttp"
 	"github.com/sirupsen/logrus"
 )
-
-// errReadAnyDocBody marks a response that was cut off while being read
-var errReadAnyDocBody = errors.New("error reading response body")
 
 // readAnyDocDefaultTimeout bounds one document or page. It is generous because
 // pages typically take 20-50 seconds and whole_pdf mode sends every page at once.
@@ -61,6 +57,7 @@ func newReadAnyDocProvider(config Config) (*ReadAnyDocProvider, error) {
 		client.RetryMax = retries
 		client.RetryWaitMin = 1 * time.Second
 		client.RetryWaitMax = 10 * time.Second
+		client.CheckRetry = readAnyDocRetryPolicy
 		client.ErrorHandler = retryablehttp.PassthroughErrorHandler
 		client.Logger = logger
 		// Never follow a redirect to another origin, so the API key and the
@@ -86,6 +83,29 @@ func newReadAnyDocProvider(config Config) (*ReadAnyDocProvider, error) {
 		parseClient: newClient(0),
 	}, nil
 }
+
+// readAnyDocRetryPolicy is the default policy, plus a retry when a response is cut
+// off midway, so all kinds of failure share the client's one RetryMax budget.
+func readAnyDocRetryPolicy(ctx context.Context, resp *http.Response, err error) (bool, error) {
+	retry, checkErr := retryablehttp.DefaultRetryPolicy(ctx, resp, err)
+	if retry || checkErr != nil || err != nil || resp == nil {
+		return retry, checkErr
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if readErr != nil {
+		// Reported to the caller if this was the last attempt
+		resp.Body = io.NopCloser(readAnyDocErrReader{readErr})
+		return ctx.Err() == nil, ctx.Err()
+	}
+	return false, nil
+}
+
+// readAnyDocErrReader is a response body that could not be read.
+type readAnyDocErrReader struct{ err error }
+
+func (r readAnyDocErrReader) Read([]byte) (int, error) { return 0, r.err }
 
 // readAnyDocLogURL returns the URL without any user:password@ part, for logs.
 func readAnyDocLogURL(raw string) string {
@@ -200,11 +220,7 @@ func (p *ReadAnyDocProvider) parse(ctx context.Context, fileID string) (*readAny
 			return nil, err
 		}
 		parsed.Result = readAnyDocResult{}
-		// httpClient retries failed requests, but not a download cut off midway
 		err = p.do(ctx, p.httpClient, http.MethodGet, resultURL, "", nil, &parsed.Result)
-		for retry := 0; retry < 3 && errors.Is(err, errReadAnyDocBody) && ctx.Err() == nil; retry++ {
-			err = p.do(ctx, p.httpClient, http.MethodGet, resultURL, "", nil, &parsed.Result)
-		}
 		if err != nil {
 			return nil, fmt.Errorf("error fetching ReadAnyDoc result: %w", err)
 		}
@@ -259,7 +275,7 @@ func (p *ReadAnyDocProvider) do(ctx context.Context, client *retryablehttp.Clien
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errReadAnyDocBody, err)
+		return fmt.Errorf("error reading response body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(respBody))

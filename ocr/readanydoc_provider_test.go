@@ -291,30 +291,52 @@ func TestReadAnyDocProvider_Warnings(t *testing.T) {
 	}
 }
 
-func TestReadAnyDocProvider_TruncatedResultDownloadIsRetried(t *testing.T) {
-	var parses, downloads atomic.Int32
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /upload", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"file_id":"reducto://abc"}`)
-	})
-	mux.HandleFunc("POST /parse", func(w http.ResponseWriter, r *http.Request) {
-		parses.Add(1)
-		io.WriteString(w, `{"result":{"type":"url","url":"http://x/files/r1?token=t"}}`)
-	})
-	mux.HandleFunc("GET /files/r1", func(w http.ResponseWriter, r *http.Request) {
-		if downloads.Add(1) == 1 {
-			w.Header().Set("Content-Length", "1000") // more than is sent, so the body is cut off
-			io.WriteString(w, `{"type":"full"`)
-			return
-		}
+func TestReadAnyDocProvider_ResultDownloadRetries(t *testing.T) {
+	cutOff := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Length", "1000") // more than is sent
+		io.WriteString(w, `{"type":"full"`)
+	}
+	busy := func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }
+	good := func(w http.ResponseWriter) {
 		io.WriteString(w, `{"type":"full","chunks":[{"content":"long text"}]}`)
-	})
-	server := httptest.NewServer(mux)
-	defer server.Close()
+	}
+	tests := []struct {
+		name          string
+		responses     []func(http.ResponseWriter) // the last one repeats
+		wantDownloads int32
+		wantErr       string
+	}{
+		{"cut off once", []func(http.ResponseWriter){cutOff, good}, 2, ""},
+		{"mixed failures", []func(http.ResponseWriter){busy, cutOff, busy, good}, 4, ""},
+		{"always cut off", []func(http.ResponseWriter){cutOff}, 4, "error reading response body"},
+		{"one budget for all failures", []func(http.ResponseWriter){busy, busy, busy, cutOff, good}, 4, "error reading response body"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var parses, downloads atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /upload", func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, `{"file_id":"reducto://abc"}`)
+			})
+			mux.HandleFunc("POST /parse", func(w http.ResponseWriter, r *http.Request) {
+				parses.Add(1)
+				io.WriteString(w, `{"result":{"type":"url","url":"http://x/files/r1?token=t"}}`)
+			})
+			mux.HandleFunc("GET /files/r1", func(w http.ResponseWriter, r *http.Request) {
+				n := int(downloads.Add(1))
+				tt.responses[min(n, len(tt.responses))-1](w)
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
 
-	result, err := newTestReadAnyDocProvider(t, server.URL, "").ProcessImage(context.Background(), []byte("%PDF-"), 0)
-	require.NoError(t, err)
-	assert.Equal(t, "long text", result.Text)
-	assert.Equal(t, int32(2), downloads.Load())
-	assert.Equal(t, int32(1), parses.Load())
+			result, err := newTestReadAnyDocProvider(t, server.URL, "").ProcessImage(context.Background(), []byte("%PDF-"), 0)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+			} else if assert.NoError(t, err) {
+				assert.Equal(t, "long text", result.Text)
+			}
+			assert.Equal(t, tt.wantDownloads, downloads.Load())
+			assert.Equal(t, int32(1), parses.Load())
+		})
+	}
 }
