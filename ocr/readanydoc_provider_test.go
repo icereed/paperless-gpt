@@ -252,12 +252,14 @@ func TestReadAnyDocProvider_Warnings(t *testing.T) {
 		warnings []string
 		wantErr  bool
 	}{
-		{"model error left a page unread", []string{"read: page 1: m: retry (error: error key is not set)", noUsable, "read: page 1: empty read"}, true},
+		{"model error left a page unread", []string{"read: page 1: m: retry (error: error key is not set)", "read: page 1: m: fallback (error: error key is not set)", noUsable, "read: page 1: empty read"}, true},
+		{"error reply with an empty body", []string{"read: page 1: m: retry (empty, error: error provider reported an error; empty no text)", "read: page 1: m: fallback (empty, error: error provider reported an error; empty no text)", noUsable, "read: page 1: empty read"}, true},
+		{"blank page after a transient error", []string{"read: page 1: m: retry (error: error timeout)", "read: page 1: m: retry (empty: empty no text)", "read: page 1: m: fallback (empty: empty no text)", noUsable, "read: page 1: empty read"}, false},
 		{"reader failed", []string{"read: page 1: reader m failed (boom)", "read: page 1: empty read"}, true},
 		{"page refused", []string{"read: page 1: the model provider declined to return this page's text (content filtering) and no OCR text was available; the page is empty", "read: page 1: empty read"}, true},
-		{"error on another page that recovered", []string{"read: page 11: m: retry (error: timeout)", "read: page 1: empty read"}, false},
+		{"error on another page that recovered", []string{"read: page 11: m: fallback (error: timeout)", "read: page 1: m: fallback (empty: empty no text)", "read: page 1: empty read"}, false},
 		{"recovered by a retry", []string{"read: page 1: m: retry (error: timeout)"}, false},
-		{"blank page", []string{"read: page 1: m: retry (empty: empty no text)", noUsable, "read: page 1: empty read"}, false},
+		{"blank page", []string{"read: page 1: m: retry (empty: empty no text)", "read: page 1: m: fallback (empty: empty no text)", noUsable, "read: page 1: empty read"}, false},
 		{"unrelated warning", []string{"ground: page 1: low confidence"}, false},
 		{"none", nil, false},
 	}

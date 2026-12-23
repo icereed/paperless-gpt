@@ -261,13 +261,19 @@ func (p *ReadAnyDocProvider) do(ctx context.Context, client *retryablehttp.Clien
 	return nil
 }
 
-// readAnyDocEmptyRead matches the warning for a page that ended up without text.
-var readAnyDocEmptyRead = regexp.MustCompile(`^read: page (\d+): empty read$`)
+var (
+	// readAnyDocEmptyRead matches the warning for a page that ended up without text.
+	readAnyDocEmptyRead = regexp.MustCompile(`^read: page (\d+): empty read$`)
+	// readAnyDocLastAttempt matches the warning for a reader's final attempt and
+	// captures its problems, e.g. "empty" or "empty, error". Earlier attempts are
+	// logged as "retry" and don't decide the outcome.
+	readAnyDocLastAttempt = regexp.MustCompile(`: (?:fallback|give_up) \(([^:)]*)`)
+)
 
 // readAnyDocUnreadPage returns the reason if a page has no text because reading
 // it failed (model error or refusal), or "" if there is no such page. The server
 // answers 200 in that case, so an incomplete document would otherwise be stored.
-// Blank pages, and pages recovered by a retry or fallback, are not failures.
+// A page whose final attempt succeeded but found no text is blank, not failed.
 func readAnyDocUnreadPage(warnings []string) string {
 	for _, warning := range warnings {
 		m := readAnyDocEmptyRead.FindStringSubmatch(warning)
@@ -275,11 +281,23 @@ func readAnyDocUnreadPage(warnings []string) string {
 			continue
 		}
 		prefix := "read: page " + m[1] + ": "
+		failure, blank := "", false
 		for _, w := range warnings {
-			if strings.HasPrefix(w, prefix) &&
-				(strings.Contains(w, "(error: ") || strings.Contains(w, " failed (") || strings.Contains(w, "content filtering")) {
-				return w
+			if !strings.HasPrefix(w, prefix) {
+				continue
 			}
+			if last := readAnyDocLastAttempt.FindStringSubmatch(w); last != nil {
+				if strings.Contains(last[1], "error") {
+					failure = w
+				} else if last[1] == "empty" {
+					blank = true
+				}
+			} else if strings.Contains(w, " failed (") || strings.Contains(w, "content filtering") {
+				failure = w
+			}
+		}
+		if failure != "" && !blank {
+			return failure
 		}
 	}
 	return ""
