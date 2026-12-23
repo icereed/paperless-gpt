@@ -211,3 +211,79 @@ func TestReadAnyDocProvider_URLCredentialsStayOutOfLogsAndErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "hunter2")
 }
+
+func TestReadAnyDocProvider_UsernameOnlyURL(t *testing.T) {
+	var logs bytes.Buffer
+	previousOut, previousLevel := log.Out, log.GetLevel()
+	log.SetOutput(&logs)
+	log.SetLevel(logrus.DebugLevel)
+	defer func() {
+		log.SetOutput(previousOut)
+		log.SetLevel(previousLevel)
+	}()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _, ok := r.BasicAuth()
+		assert.True(t, ok, "credentials in the URL are still sent as Basic auth")
+		assert.Equal(t, "s3cr3ttoken", user)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	target := strings.Replace(server.URL, "http://", "http://s3cr3ttoken@", 1)
+	provider, err := NewProvider(Config{Provider: "readanydoc", ReadAnyDocURL: target})
+	require.NoError(t, err)
+	_, err = provider.ProcessImage(context.Background(), []byte("%PDF-"), 1)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "s3cr3ttoken")
+
+	// Transport errors include the request URL
+	server.Close()
+	p := provider.(*ReadAnyDocProvider)
+	p.httpClient.RetryMax = 0
+	_, err = p.ProcessImage(context.Background(), []byte("%PDF-"), 1)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "s3cr3ttoken")
+	assert.NotContains(t, logs.String(), "s3cr3ttoken")
+}
+
+func TestReadAnyDocProvider_Warnings(t *testing.T) {
+	const noUsable = "read: page 1: reader m gave no usable output"
+	tests := []struct {
+		name     string
+		warnings []string
+		wantErr  bool
+	}{
+		{"model error left a page unread", []string{"read: page 1: m: retry (error: error key is not set)", noUsable, "read: page 1: empty read"}, true},
+		{"reader failed", []string{"read: page 1: reader m failed (boom)", "read: page 1: empty read"}, true},
+		{"page refused", []string{"read: page 1: the model provider declined to return this page's text (content filtering) and no OCR text was available; the page is empty", "read: page 1: empty read"}, true},
+		{"error on another page that recovered", []string{"read: page 11: m: retry (error: timeout)", "read: page 1: empty read"}, false},
+		{"recovered by a retry", []string{"read: page 1: m: retry (error: timeout)"}, false},
+		{"blank page", []string{"read: page 1: m: retry (empty: empty no text)", noUsable, "read: page 1: empty read"}, false},
+		{"unrelated warning", []string{"ground: page 1: low confidence"}, false},
+		{"none", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /upload", func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, `{"file_id":"reducto://abc"}`)
+			})
+			mux.HandleFunc("POST /parse", func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode(map[string]any{
+					"result":   map[string]any{"type": "full", "chunks": []map[string]string{{"content": "other pages"}}},
+					"warnings": tt.warnings,
+				})
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+
+			result, err := newTestReadAnyDocProvider(t, server.URL, "").ProcessImage(context.Background(), []byte("%PDF-"), 0)
+			if tt.wantErr {
+				assert.ErrorContains(t, err, "could not read every page")
+				assert.Nil(t, result)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "other pages", result.Text)
+		})
+	}
+}

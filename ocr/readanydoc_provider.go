@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,9 +24,10 @@ const readAnyDocDefaultTimeout = 30 * time.Minute
 // ReadAnyDocProvider implements OCR using a self-hosted ReadAnyDoc server
 // (https://github.com/arpitpatel25/ReadAnyDoc, `readanydoc serve`).
 type ReadAnyDocProvider struct {
-	baseURL string
-	apiKey  string
-	timeout time.Duration
+	baseURL   string        // without any user:password@ part
+	basicAuth *url.Userinfo // from READANYDOC_URL, nil when it has none
+	apiKey    string
+	timeout   time.Duration
 	// httpClient retries; it is used for uploads and for fetching results.
 	httpClient *retryablehttp.Client
 	// parseClient never retries: the server may already have started a model
@@ -40,7 +42,9 @@ func newReadAnyDocProvider(config Config) (*ReadAnyDocProvider, error) {
 		// The value is left out of the error since it may contain credentials
 		return nil, fmt.Errorf("invalid READANYDOC_URL: expected http(s)://host[:port]")
 	}
-	logger := log.WithField("url", readAnyDocLogURL(config.ReadAnyDocURL))
+	// Requests use a URL without userinfo, so it can never reach logs or errors
+	baseURL := strings.TrimRight(readAnyDocLogURL(config.ReadAnyDocURL), "/")
+	logger := log.WithField("url", baseURL)
 	logger.Info("Creating new ReadAnyDoc provider")
 
 	timeout := readAnyDocDefaultTimeout
@@ -70,7 +74,8 @@ func newReadAnyDocProvider(config Config) (*ReadAnyDocProvider, error) {
 	}
 
 	return &ReadAnyDocProvider{
-		baseURL:     strings.TrimRight(config.ReadAnyDocURL, "/"),
+		baseURL:     baseURL,
+		basicAuth:   base.User,
 		apiKey:      config.ReadAnyDocAPIKey,
 		timeout:     timeout,
 		httpClient:  newClient(3),
@@ -93,7 +98,7 @@ func readAnyDocLogURL(raw string) string {
 func (p *ReadAnyDocProvider) ProcessImage(ctx context.Context, imageContent []byte, pageNumber int) (*OCRResult, error) {
 	logger := log.WithFields(logrus.Fields{
 		"provider": "readanydoc",
-		"url":      readAnyDocLogURL(p.baseURL),
+		"url":      p.baseURL,
 		"page":     pageNumber,
 	})
 	logger.Debug("Starting ReadAnyDoc processing")
@@ -112,6 +117,13 @@ func (p *ReadAnyDocProvider) ProcessImage(ctx context.Context, imageContent []by
 	if err != nil {
 		logger.WithError(err).Error("ReadAnyDoc parsing failed")
 		return nil, err
+	}
+
+	if len(parsed.Warnings) > 0 {
+		logger.WithField("warnings", parsed.Warnings).Warn("ReadAnyDoc reported warnings")
+	}
+	if reason := readAnyDocUnreadPage(parsed.Warnings); reason != "" {
+		return nil, fmt.Errorf("ReadAnyDoc could not read every page: %s", reason)
 	}
 
 	parts := make([]string, 0, len(parsed.Result.Chunks))
@@ -225,6 +237,9 @@ func (p *ReadAnyDocProvider) do(ctx context.Context, client *retryablehttp.Clien
 	req.Header.Set("Accept", "application/json")
 	if p.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	} else if p.basicAuth != nil {
+		password, _ := p.basicAuth.Password()
+		req.SetBasicAuth(p.basicAuth.Username(), password)
 	}
 
 	resp, err := client.Do(req)
@@ -246,6 +261,30 @@ func (p *ReadAnyDocProvider) do(ctx context.Context, client *retryablehttp.Clien
 	return nil
 }
 
+// readAnyDocEmptyRead matches the warning for a page that ended up without text.
+var readAnyDocEmptyRead = regexp.MustCompile(`^read: page (\d+): empty read$`)
+
+// readAnyDocUnreadPage returns the reason if a page has no text because reading
+// it failed (model error or refusal), or "" if there is no such page. The server
+// answers 200 in that case, so an incomplete document would otherwise be stored.
+// Blank pages, and pages recovered by a retry or fallback, are not failures.
+func readAnyDocUnreadPage(warnings []string) string {
+	for _, warning := range warnings {
+		m := readAnyDocEmptyRead.FindStringSubmatch(warning)
+		if m == nil {
+			continue
+		}
+		prefix := "read: page " + m[1] + ": "
+		for _, w := range warnings {
+			if strings.HasPrefix(w, prefix) &&
+				(strings.Contains(w, "(error: ") || strings.Contains(w, " failed (") || strings.Contains(w, "content filtering")) {
+				return w
+			}
+		}
+	}
+	return ""
+}
+
 // readAnyDocFilename picks a name whose extension matches the content, since
 // the server uses the extension to tell PDFs from images.
 func readAnyDocFilename(content []byte) string {
@@ -261,8 +300,9 @@ func readAnyDocFilename(content []byte) string {
 
 // readAnyDocParseResponse mirrors the parts of the /parse response used here
 type readAnyDocParseResponse struct {
-	JobID  string           `json:"job_id"`
-	Result readAnyDocResult `json:"result"`
+	JobID    string           `json:"job_id"`
+	Result   readAnyDocResult `json:"result"`
+	Warnings []string         `json:"warnings"` // "<stage>: <message>", pages count from 0
 }
 
 type readAnyDocResult struct {
