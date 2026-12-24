@@ -418,6 +418,28 @@ func TestTokenLimitInCreatedDateGeneration(t *testing.T) {
 	assert.LessOrEqual(t, len(tokens), 50, "Final prompt should be within token limit")
 }
 
+func TestPrepareSuggestionGenerationContextResolvesWorkflowMetadataFlags(t *testing.T) {
+	enabled, disabled := true, false
+	client := &mockPaperlessClient{}
+	app := &App{Client: client}
+
+	contextData, err := app.prepareSuggestionGenerationContext(context.Background(), GenerateSuggestionsRequest{
+		Workflow: &WorkflowConfig{GenerateCorrespondents: &enabled},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, client.GetAllCorrespondentsCalls)
+	assert.Equal(t, []string{"Vendor"}, contextData.availableCorrespondentNames)
+
+	client = &mockPaperlessClient{}
+	app.Client = client
+	_, err = app.prepareSuggestionGenerationContext(context.Background(), GenerateSuggestionsRequest{
+		GenerateCorrespondents: true,
+		Workflow:               &WorkflowConfig{GenerateCorrespondents: &disabled},
+	})
+	require.NoError(t, err)
+	assert.Zero(t, client.GetAllCorrespondentsCalls)
+}
+
 func TestPrepareSuggestionGenerationContextFetchesOnlyRequestedMetadata(t *testing.T) {
 	app := &App{
 		Client: &mockPaperlessClient{
