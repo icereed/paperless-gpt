@@ -710,6 +710,10 @@ type suggestionGenerationContext struct {
 // prepareSuggestionGenerationContext fetches only the metadata the request actually
 // asks for, so e.g. a titles-only run does not depend on the tags endpoint.
 func (app *App) prepareSuggestionGenerationContext(ctx context.Context, suggestionRequest GenerateSuggestionsRequest) (suggestionGenerationContext, error) {
+	if suggestionRequest.Workflow != nil {
+		suggestionRequest = resolveGenerationFlags(suggestionRequest, *suggestionRequest.Workflow)
+	}
+
 	generationContext := suggestionGenerationContext{}
 
 	if suggestionRequest.GenerateTags {
