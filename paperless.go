@@ -652,21 +652,21 @@ func (client *PaperlessClient) UpdateDocuments(ctx context.Context, documents []
 		idToTagName[tagID] = name
 	}
 
-	// Build a field-id -> data_type map once per call, lazily — only fetch
+	// Build a field-id -> field map once per call, lazily — only fetch
 	// when at least one document has suggested custom fields, so users who
 	// don't use the feature pay nothing. Used to normalize monetary values
 	// at the API boundary so paperless-ngx's validator accepts them
 	// (see normalize_monetary.go), and to skip values it would reject.
-	var customFieldTypes map[int]string
+	var customFields map[int]CustomField
 	for _, d := range documents {
 		if len(d.SuggestedCustomFields) > 0 {
 			allFields, err := client.GetCustomFields(ctx)
 			if err != nil {
 				return fmt.Errorf("error fetching custom fields for normalization: %w", err)
 			}
-			customFieldTypes = make(map[int]string, len(allFields))
+			customFields = make(map[int]CustomField, len(allFields))
 			for _, f := range allFields {
-				customFieldTypes[f.ID] = f.DataType
+				customFields[f.ID] = f
 			}
 			break
 		}
@@ -915,8 +915,11 @@ func (client *PaperlessClient) UpdateDocuments(ctx context.Context, documents []
 		// copies it faithfully and will do so on every retry.
 		var suggestedCustomFields []CustomFieldSuggestion
 		for _, sf := range document.SuggestedCustomFields {
-			dataType := customFieldTypes[sf.ID]
+			dataType := customFields[sf.ID].DataType
 			value := normalizeCustomFieldValue(dataType, sf.Value)
+			if dataType == "select" {
+				value = selectOptionID(customFields[sf.ID], value)
+			}
 			if err := validateCustomFieldValue(dataType, value); err != nil {
 				log.Warnf("Document %d: custom field %q (id %d) value %v is not valid for its %s type, skipping. (%v)", documentID, sf.Name, sf.ID, sf.Value, dataType, err)
 				continue
@@ -1946,6 +1949,27 @@ func (client *PaperlessClient) GetAllDocumentTypes(ctx context.Context) ([]Docum
 	allDocumentTypes = append(allDocumentTypes, response.Results...)
 
 	return allDocumentTypes, nil
+}
+
+// selectOptionID maps the label of a select field's option to the option's id,
+// which is what paperless-ngx expects as the value. Ids and unknown values are
+// returned unchanged.
+func selectOptionID(field CustomField, value interface{}) interface{} {
+	label, ok := value.(string)
+	if !ok || field.ExtraData == nil {
+		return value
+	}
+	label = strings.TrimSpace(label)
+	options := field.ExtraData.SelectOptions
+	if slices.ContainsFunc(options, func(o SelectOption) bool { return o.ID == label }) {
+		return label
+	}
+	for _, option := range options {
+		if strings.EqualFold(strings.TrimSpace(option.Label), label) {
+			return option.ID
+		}
+	}
+	return value
 }
 
 // GetCustomFields retrieves all custom fields from the Paperless-NGX API

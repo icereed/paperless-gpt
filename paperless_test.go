@@ -1813,6 +1813,18 @@ func TestUpdateDocuments_SkipsInvalidCustomFieldDate(t *testing.T) {
 			},
 			wantNoFields: true,
 		},
+		{
+			name:      "select labels are sent as option ids",
+			writeMode: "replace",
+			suggested: []CustomFieldSuggestion{
+				{ID: 6, Name: "Recipient", Value: "fabian"},
+				{ID: 7, Name: "Status", Value: "opt-paid"},
+			},
+			wantFieldValue: map[int]interface{}{
+				6: "opt-fabian",
+				7: "opt-paid",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -1835,6 +1847,12 @@ func TestUpdateDocuments_SkipsInvalidCustomFieldDate(t *testing.T) {
 						{"id": 1, "name": "Amount", "data_type": "monetary"},
 						{"id": 2, "name": "Due Date", "data_type": "date"},
 						{"id": 5, "name": "Document Number", "data_type": "string"},
+						{"id": 6, "name": "Recipient", "data_type": "select", "extra_data": map[string]interface{}{
+							"select_options": []map[string]string{{"id": "opt-mara", "label": "Mara"}, {"id": "opt-fabian", "label": "Fabian"}},
+						}},
+						{"id": 7, "name": "Status", "data_type": "select", "extra_data": map[string]interface{}{
+							"select_options": []map[string]string{{"id": "opt-paid", "label": "Paid"}},
+						}},
 					},
 					"next": nil,
 				})
