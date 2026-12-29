@@ -309,6 +309,42 @@ func OllamaHTTPClient() *http.Client {
 	return headerClient(headers)
 }
 
+// OllamaRequestTimeout returns the per-request timeout for Ollama HTTP calls.
+// Configurable via OLLAMA_TIMEOUT_SECONDS; defaults to 300s. A value <= 0
+// disables the timeout (restoring the previous unbounded behavior).
+func OllamaRequestTimeout() time.Duration {
+	if raw := os.Getenv("OLLAMA_TIMEOUT_SECONDS"); raw != "" {
+		if secs, err := strconv.Atoi(raw); err == nil {
+			if secs <= 0 {
+				return 0
+			}
+			return time.Duration(secs) * time.Second
+		}
+		log.Warnf("Invalid OLLAMA_TIMEOUT_SECONDS value: %q, using default 300s", raw)
+	}
+	return 300 * time.Second
+}
+
+// OllamaHTTPClientWithTimeout wraps the optional header-injecting client from
+// OllamaHTTPClient so that Ollama requests always carry a request timeout.
+// Without it both Ollama paths end up on a timeout-less client and a single
+// stalled generation freezes the whole background loop indefinitely,
+// recoverable only by restarting the container. Returns nil only when the
+// timeout is explicitly disabled AND no custom header client is configured,
+// preserving the previous behavior for both.
+func OllamaHTTPClientWithTimeout() *http.Client {
+	timeout := OllamaRequestTimeout()
+	base := OllamaHTTPClient() // may be nil when OLLAMA_HEADERS is unset
+	if base == nil {
+		if timeout == 0 {
+			return nil
+		}
+		return &http.Client{Timeout: timeout}
+	}
+	base.Timeout = timeout
+	return base
+}
+
 // OpenAIHTTPClient returns the client for every OpenAI-compatible request:
 // text LLM, vision LLM and LLM OCR. It sends X-Title and the OPENAI_HEADERS.
 // It is a client of its own on purpose: those headers can carry gateway
@@ -440,7 +476,7 @@ func createOllamaClient(config Config) (llms.Model, error) {
 	if config.OllamaContextLength > 0 {
 		opts = append(opts, ollama.WithRunnerNumCtx(config.OllamaContextLength))
 	}
-	if client := OllamaHTTPClient(); client != nil {
+	if client := OllamaHTTPClientWithTimeout(); client != nil {
 		opts = append(opts, ollama.WithHTTPClient(client))
 	}
 	return ollama.New(opts...)
