@@ -1502,40 +1502,17 @@ func createCustomHTTPClient() *http.Client {
 }
 
 // ollamaRequestTimeout returns the per-request timeout for Ollama HTTP calls.
-// Configurable via OLLAMA_TIMEOUT_SECONDS; defaults to 300s. A value <= 0
-// disables the timeout (restoring the previous unbounded behavior).
+// The helper lives in the ocr package so the metadata model and the vision
+// OCR client share one implementation.
 func ollamaRequestTimeout() time.Duration {
-	if raw := os.Getenv("OLLAMA_TIMEOUT_SECONDS"); raw != "" {
-		if secs, err := strconv.Atoi(raw); err == nil {
-			if secs <= 0 {
-				return 0
-			}
-			return time.Duration(secs) * time.Second
-		}
-		log.Warnf("Invalid OLLAMA_TIMEOUT_SECONDS value: %q, using default 300s", raw)
-	}
-	return 300 * time.Second
+	return ocr.OllamaRequestTimeout()
 }
 
-// ollamaHTTPClientWithTimeout wraps the optional header-injecting client from
-// ocr.OllamaHTTPClient() so that Ollama requests always carry a request
-// timeout. Without it both Ollama paths end up on a timeout-less client —
-// http.DefaultClient for the metadata model, langchaingo's default for the
-// vision provider — and a single stalled generation freezes the whole
-// background loop indefinitely, recoverable only by restarting the container.
-// Returns nil only when the timeout is explicitly disabled AND no custom header
-// client is configured, preserving the previous behavior for both.
+// ollamaHTTPClientWithTimeout wraps the optional header-injecting client so
+// that Ollama requests always carry a request timeout. The metadata model and
+// the vision OCR provider both build their client through this helper.
 func ollamaHTTPClientWithTimeout() *http.Client {
-	timeout := ollamaRequestTimeout()
-	base := ocr.OllamaHTTPClient() // may be nil when OLLAMA_HEADERS is unset
-	if base == nil {
-		if timeout == 0 {
-			return nil
-		}
-		return &http.Client{Timeout: timeout}
-	}
-	base.Timeout = timeout
-	return base
+	return ocr.OllamaHTTPClientWithTimeout()
 }
 
 // isPreviousDefaultPrompt reports whether content is an earlier version of the
