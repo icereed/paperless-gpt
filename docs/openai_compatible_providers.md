@@ -66,6 +66,25 @@ for your chosen model, that provider becoming rate-limited produces a
 429/5xx with no fallback. Prefer models with multiple ZDR-capable providers
 when using this flag.
 
+### OakLM
+
+The same model writes the metadata and reads the page images, so one key covers
+both:
+
+```yaml
+LLM_PROVIDER: "openai"
+OPENAI_BASE_URL: "https://api.oaklm.com/v1"
+OPENAI_API_KEY: "<your OakLM key>"
+LLM_MODEL: "deepseek-v4.1-flash-1214"
+
+OCR_PROVIDER: "llm"
+VISION_LLM_PROVIDER: "openai"
+VISION_LLM_MODEL: "deepseek-v4.1-flash-1214"
+```
+
+OakLM passes each request on to a company that runs the model, so do not use it
+for documents that must not leave your own server.
+
 ### LM Studio
 
 Enable the local server in LM Studio, then:
