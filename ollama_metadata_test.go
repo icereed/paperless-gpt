@@ -124,6 +124,7 @@ func TestCreateLLMOllamaUsesNativeClientAndBaselineTemperature(t *testing.T) {
 	t.Setenv("OLLAMA_HOST", server.URL)
 	t.Setenv("OLLAMA_HEADERS", "Authorization=Bearer a=b")
 	t.Setenv("OLLAMA_CONTEXT_LENGTH", "4096")
+	t.Setenv("VISION_OLLAMA_CONTEXT_LENGTH", "1024")
 	t.Setenv("OLLAMA_THINK", "false")
 	previousProvider, previousModel := llmProvider, llmModel
 	llmProvider, llmModel = "ollama", "test-model"
@@ -198,7 +199,29 @@ func TestOllamaMetadataModelCallTemperatureOverridesConfiguredValue(t *testing.T
 	assert.Equal(t, []float64{0.7, 0, 0.2}, temperatures)
 }
 
-func TestLLMTemperatureDoesNotAffectOllamaVision(t *testing.T) {
+func TestVisionOllamaContextLength(t *testing.T) {
+	for _, tc := range []struct {
+		name, global, vision string
+		want                 int
+	}{
+		{"model default", "", "", 0},
+		{"inherit global", "8192", "", 8192},
+		{"vision only", "", "4096", 4096},
+		{"override global", "131072", "16384", 16384},
+		{"explicit model default", "8192", "0", 0},
+		{"invalid override", "8192", "invalid", 8192},
+		{"negative override", "8192", "-1", 8192},
+		{"invalid global", "invalid", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OLLAMA_CONTEXT_LENGTH", tc.global)
+			t.Setenv("VISION_OLLAMA_CONTEXT_LENGTH", tc.vision)
+			assert.Equal(t, tc.want, visionOllamaContextLength())
+		})
+	}
+}
+
+func TestOllamaVisionSettings(t *testing.T) {
 	var request map[string]any
 	server := testOllamaServer(t, func(w http.ResponseWriter, r *http.Request) {
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
@@ -206,15 +229,18 @@ func TestLLMTemperatureDoesNotAffectOllamaVision(t *testing.T) {
 	})
 	t.Setenv("OLLAMA_HOST", server.URL)
 	t.Setenv("LLM_TEMPERATURE", "0.2")
+	t.Setenv("OLLAMA_CONTEXT_LENGTH", "131072")
+	t.Setenv("VISION_OLLAMA_CONTEXT_LENGTH", "16384")
 	previousProvider, previousModel := visionLlmProvider, visionLlmModel
 	visionLlmProvider, visionLlmModel = "ollama", "vision-model"
 	t.Cleanup(func() { visionLlmProvider, visionLlmModel = previousProvider, previousModel })
 
-	model, err := createVisionLLM()
+	model, err := createVisionLLM(visionOllamaContextLength())
 	require.NoError(t, err)
 	_, err = model.Call(context.Background(), "Read this image")
 	require.NoError(t, err)
 	assert.Equal(t, 0.0, request["options"].(map[string]any)["temperature"])
+	assert.Equal(t, 16384.0, request["options"].(map[string]any)["num_ctx"])
 }
 
 func TestLLMTemperatureDoesNotAffectOpenAI(t *testing.T) {

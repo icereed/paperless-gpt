@@ -129,4 +129,5 @@ var envRegistry = []EnvVar{
 	{Name: "VISION_LLM_PROVIDER", Category: "OCR", Secret: false, Default: "", Description: "AI backend for LLM OCR (`openai`, `ollama`, `mistral`, or `anthropic`). Required if OCR_PROVIDER is `llm`."},
 	{Name: "VISION_LLM_REQUESTS_PER_MINUTE", Category: "OCR", Secret: false, Default: "120", Description: "Maximum requests per minute for the Vision LLM. Useful for managing API costs or local LLM load."},
 	{Name: "VISION_LLM_TEMPERATURE", Category: "OCR", Secret: false, Default: "", Description: "Sampling temperature for Vision OCR generation. Lower is more deterministic. Important: For OpenAI GPT-5 it must be explicitly set to `1.0`."},
+	{Name: "VISION_OLLAMA_CONTEXT_LENGTH", Category: "OCR", Secret: false, Default: "", Description: "(Ollama only) Context window for Vision OCR. Defaults to OLLAMA_CONTEXT_LENGTH. Set to 0 to use the vision model's default."},
 }

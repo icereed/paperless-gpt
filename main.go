@@ -286,7 +286,8 @@ func main() {
 	}
 
 	// Initialize Vision LLM
-	visionLlm, err := createVisionLLM()
+	ollamaContextLength := visionOllamaContextLength()
+	visionLlm, err := createVisionLLM(ollamaContextLength)
 	if err != nil {
 		log.Fatalf("Failed to create Vision LLM client: %v", err)
 	}
@@ -335,15 +336,6 @@ func main() {
 			ollamaOcrTopK = &parsed
 		} else {
 			log.Warnf("Invalid OLLAMA_OCR_TOP_K value: %v, ignoring", err)
-		}
-	}
-
-	var ollamaContextLength int
-	if ctxLenStr := os.Getenv("OLLAMA_CONTEXT_LENGTH"); ctxLenStr != "" {
-		if parsed, err := strconv.Atoi(ctxLenStr); err == nil {
-			ollamaContextLength = parsed
-		} else {
-			log.Warnf("Invalid OLLAMA_CONTEXT_LENGTH value: %v, ignoring", err)
 		}
 	}
 
@@ -1390,7 +1382,23 @@ func createLLM() (llms.Model, error) {
 	}
 }
 
-func createVisionLLM() (llms.Model, error) {
+// An explicit zero selects the model default even when metadata uses a larger window.
+func visionOllamaContextLength() int {
+	for _, key := range []string{"VISION_OLLAMA_CONTEXT_LENGTH", "OLLAMA_CONTEXT_LENGTH"} {
+		value := os.Getenv(key)
+		if value == "" {
+			continue
+		}
+		n, err := strconv.Atoi(value)
+		if err == nil && n >= 0 {
+			return n
+		}
+		log.Warnf("Invalid %s value %q, ignoring (must be a non-negative integer)", key, value)
+	}
+	return 0
+}
+
+func createVisionLLM(ollamaContextLength int) (llms.Model, error) {
 	switch strings.ToLower(visionLlmProvider) {
 	case "mistral":
 		mistralApiKey := os.Getenv("MISTRAL_API_KEY")
@@ -1451,12 +1459,8 @@ func createVisionLLM() (llms.Model, error) {
 			ollama.WithModel(visionLlmModel),
 			ollama.WithServerURL(host),
 		}
-		if ctxLenStr := os.Getenv("OLLAMA_CONTEXT_LENGTH"); ctxLenStr != "" {
-			if parsed, err := strconv.Atoi(ctxLenStr); err == nil && parsed > 0 {
-				opts = append(opts, ollama.WithRunnerNumCtx(parsed))
-			} else if err != nil {
-				log.Warnf("Invalid OLLAMA_CONTEXT_LENGTH value: %v, ignoring", err)
-			}
+		if ollamaContextLength > 0 {
+			opts = append(opts, ollama.WithRunnerNumCtx(ollamaContextLength))
 		}
 		if client := ollamaHTTPClientWithTimeout(); client != nil {
 			opts = append(opts, ollama.WithHTTPClient(client))
