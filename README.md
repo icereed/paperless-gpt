@@ -704,6 +704,7 @@ For best results with the enhanced OCR features:
 | `VISION_LLM_MAX_TOKENS`             | Maximum tokens for Vision LLM OCR output.                                                                                                                                                     | No       |                            |
 | `VISION_LLM_TEMPERATURE`            | Sampling temperature for Vision OCR generation. Lower is more deterministic. Important: For OpenAI GPT-5 it must be explicitly set to `1.0`.                                                  | No       |                            |
 | `OLLAMA_CONTEXT_LENGTH`             | (Ollama only) Integer. Sets NumCtx (context window) for the Ollama runner. If unset or 0, the model default is used.                                                                          | No       |                            |
+| `VISION_OLLAMA_CONTEXT_LENGTH`      | (Ollama only) Overrides the context window for Vision OCR. Unset or invalid values fall back to `OLLAMA_CONTEXT_LENGTH`. Set to `0` to use the vision model's default. | No | `OLLAMA_CONTEXT_LENGTH` |
 | `OLLAMA_TIMEOUT_SECONDS`            | (Ollama only) Per-request HTTP timeout in seconds for calls to the Ollama server. Prevents a single stalled generation from hanging the background auto-tagging/OCR loop indefinitely. Set to `0` (or negative) to disable the timeout. | No       | `300`                      |
 | `OLLAMA_OCR_TOP_K`                  | (Ollama only) Top-k token sampling for Vision OCR. Lower favors more likely tokens; higher increases diversity.                                                                               | No       |                            |
 | `OLLAMA_HEADERS`                    | (Ollama only) Comma-separated `Key=Value` pairs added as HTTP headers to every Ollama request. Useful for authorization when Ollama is behind a reverse proxy (e.g. `Authorization=Bearer mytoken`). | No       |                            |
@@ -1097,6 +1098,7 @@ When using local LLMs (like those through Ollama), you might need to adjust cert
 
 - Use `TOKEN_LIMIT` environment variable to control the maximum number of tokens sent to the LLM
 - For Ollama, set `OLLAMA_CONTEXT_LENGTH` to control the model's context window (NumCtx). This is independent of `TOKEN_LIMIT` and configures the server-side KV cache size. If unset or 0, the model default is used. Choose a value within the model's supported window (e.g., 8192).
+- To use a smaller context for OCR, set `VISION_OLLAMA_CONTEXT_LENGTH` separately. For example, `OLLAMA_CONTEXT_LENGTH=131072` and `VISION_OLLAMA_CONTEXT_LENGTH=16384` keep the larger window for metadata extraction while reducing the vision model's memory requirements.
 - If Ollama is behind a reverse proxy that requires authentication, set `OLLAMA_HEADERS` to a comma-separated list of `Key=Value` header pairs (e.g. `Authorization=Bearer mytoken`).
 - Smaller models might truncate content unexpectedly if given too much text
 - Start with a conservative limit (e.g., 1000 tokens) and adjust based on your model's capabilities
