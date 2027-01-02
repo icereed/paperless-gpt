@@ -28,14 +28,19 @@ const Sidebar: React.FC = () => {
     () => localStorage.getItem(COLLAPSE_KEY) === "1"
   );
   // Small screens: the sidebar becomes an off-canvas drawer behind a top bar.
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  // The open state is tied to the history entry it was opened on, so any
+  // navigation (link, Back, Forward) closes it without an effect.
   const location = useLocation();
+  const [drawerKey, setDrawerKey] = useState<string | null>(null);
+  const drawerOpen = drawerKey === location.key;
+  const setDrawerOpen = (open: boolean) =>
+    setDrawerKey(open ? location.key : null);
 
   // Close on Escape and lock background scroll while open.
   useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDrawerOpen(false);
+      if (e.key === "Escape") setDrawerKey(null);
     };
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
