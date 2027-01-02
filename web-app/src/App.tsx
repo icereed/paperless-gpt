@@ -15,9 +15,9 @@ const App: React.FC = () => {
   const basename = rawBasename === "/" ? "" : rawBasename;
   return (
     <Router basename={basename}>
-      <div className="flex h-full">
+      <div className="flex h-full flex-col md:flex-row">
         <Sidebar />
-        <main className="flex-1 overflow-y-auto">
+        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <Routes>
             <Route path="/" element={<DocumentProcessor />} />
             <Route path="/adhoc-analysis" element={<AdhocAnalysis />} />

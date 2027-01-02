@@ -50,7 +50,7 @@ const DocumentsToProcess: React.FC<DocumentsToProcessProps> = ({
           </label>
         </div>
       )}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {documents.map((doc) => (
           <DocumentCard
             key={doc.id}

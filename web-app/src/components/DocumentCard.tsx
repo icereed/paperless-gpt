@@ -21,12 +21,12 @@ const DocumentCard: React.FC<DocumentCardProps> = ({
     <article
       className={classNames(
         // "document-card" is a stable hook for E2E tests; keep it when restyling.
-        "document-card flex flex-col rounded-lg border bg-surface p-4 shadow-card transition-colors duration-150 ease-out-quart",
+        "document-card flex min-w-0 flex-col rounded-lg border bg-surface p-4 shadow-card transition-colors duration-150 ease-out-quart",
         isSelected ? "border-primary" : "border-line"
       )}
     >
       <div className="flex items-start justify-between gap-3">
-        <h3 className="min-w-0 text-base font-medium leading-snug">
+        <h3 className="min-w-0 break-words text-base font-medium leading-snug [overflow-wrap:anywhere]">
           {document.title}
         </h3>
         {onSelect && (
