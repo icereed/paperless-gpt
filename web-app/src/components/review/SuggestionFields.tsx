@@ -1,7 +1,12 @@
 import classNames from "classnames";
-import React from "react";
+import React, { useState } from "react";
 import { ReactTags } from "react-tag-autocomplete";
 import { DocumentSuggestion, TagOption } from "../../DocumentProcessor";
+import {
+  finalizeDateInput,
+  formatDateInput,
+  isValidIsoDate,
+} from "./dateInput";
 import {
   FieldKey,
   SuggestionEditHandlers,
@@ -41,7 +46,7 @@ const FieldRow: React.FC<FieldRowProps> = ({
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted">{label}</span>
         {changed && (
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+          <label className="apply-toggle inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
             <input
               type="checkbox"
               checked={!excluded}
@@ -110,6 +115,15 @@ const SuggestionFields: React.FC<SuggestionFieldsProps> = ({
   const sortedAvailableTags = [...availableTags].sort((a, b) =>
     a.name.localeCompare(b.name)
   );
+  // Warn about a date that would be skipped on apply, but not mid-typing.
+  const [editingDate, setEditingDate] = useState(false);
+  const createdDate = suggestion.suggested_created_date || "";
+  const createdDateInvalid =
+    !editingDate &&
+    !excluded.has("created_date") &&
+    createdDate.trim() !== "" &&
+    // Same year-first variants the backend normalizes ("2026/1/5") are fine.
+    !isValidIsoDate(finalizeDateInput(formatDateInput(createdDate.trim())));
 
   return (
     <div className="divide-y divide-line">
@@ -158,6 +172,11 @@ const SuggestionFields: React.FC<SuggestionFieldsProps> = ({
           }
           onDelete={(index) => handlers.onTagDeletion(suggestion.id, index)}
           allowNew={true}
+          // Open the suggestion list only once something is typed. Opening it
+          // on focus covered the fields below; on touch screens a tap meant
+          // for the next field then landed on a tag option and added it.
+          onShouldExpand={(value) => value.trim().length > 0}
+          collapseOnSelect
           placeholderText="Add a tag"
           labelText="Suggested tags"
           isDisabled={disabled || excluded.has("tags")}
@@ -212,16 +231,45 @@ const SuggestionFields: React.FC<SuggestionFieldsProps> = ({
           type="text"
           value={suggestion.suggested_created_date || ""}
           onChange={(e) =>
-            handlers.onCreatedDateChange(suggestion.id, e.target.value)
+            handlers.onCreatedDateChange(
+              suggestion.id,
+              formatDateInput(e.target.value)
+            )
           }
+          onFocus={() => setEditingDate(true)}
+          onBlur={(e) => {
+            setEditingDate(false);
+            const tidy = finalizeDateInput(e.target.value);
+            if (tidy !== e.target.value) {
+              handlers.onCreatedDateChange(suggestion.id, tidy);
+            }
+          }}
           disabled={disabled || excluded.has("created_date")}
           aria-label="Suggested created date"
+          aria-invalid={createdDateInvalid || undefined}
+          aria-describedby={
+            createdDateInvalid ? `created-date-hint-${suggestion.id}` : undefined
+          }
           placeholder="YYYY-MM-DD"
-          inputMode="numeric"
+          // Phone number pads have no dash; the decimal pad adds a "." (or ",")
+          // key, and formatDateInput turns digits and separators into dashes.
+          inputMode="decimal"
+          autoComplete="off"
           pattern="\d{4}-\d{2}-\d{2}"
           title="Use the format YYYY-MM-DD"
-          className={inputClasses}
+          className={classNames(
+            inputClasses,
+            createdDateInvalid && "border-warn"
+          )}
         />
+        {createdDateInvalid && (
+          <p
+            id={`created-date-hint-${suggestion.id}`}
+            className="mt-1 text-xs text-warn"
+          >
+            Not a valid date (YYYY-MM-DD) — it will not be applied.
+          </p>
+        )}
       </FieldRow>
 
       {suggestion.suggested_custom_fields &&

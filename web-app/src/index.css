@@ -226,3 +226,40 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * iOS Safari auto-zooms the page when a text field with a font size under 16px
+ * gets focus, and inside a scroll-locked dialog zooming back out is awkward.
+ * Keep text entry at 16px on touch devices so the zoom never triggers. This
+ * stays outside @layer and uses !important so it wins over text-sm/text-xs
+ * utilities on individual inputs. Pinch-zoom itself remains available.
+ */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]),
+  textarea,
+  select,
+  [contenteditable="true"] {
+    font-size: 16px !important;
+  }
+}
+
+/*
+ * Checkboxes and radios are drawn at 14-20px, well under a comfortable touch
+ * size. On touch devices, enlarge them, and give the review "Apply" toggles a
+ * larger label and padded hit area (the negative margin keeps layout steady).
+ */
+@media (hover: none) and (pointer: coarse) {
+  input[type="checkbox"]:not(.sr-only),
+  input[type="radio"]:not(.sr-only) {
+    width: 22px !important;
+    height: 22px !important;
+    flex-shrink: 0;
+  }
+
+  .apply-toggle {
+    gap: 0.5rem;
+    margin: -0.5rem;
+    padding: 0.5rem;
+    font-size: 0.875rem;
+  }
+}
