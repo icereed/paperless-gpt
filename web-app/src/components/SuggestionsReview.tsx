@@ -11,6 +11,7 @@ import Button from "./ui/Button";
 import ConfirmDialog from "./ui/ConfirmDialog";
 import ApplySummaryDialog from "./review/ApplySummaryDialog";
 import FocusReview from "./review/FocusReview";
+import { FocusMode, focusModeFor } from "./review/openMode";
 import {
   Decision,
   FieldKey,
@@ -48,6 +49,10 @@ const SuggestionsReview: React.FC<SuggestionsReviewProps> = ({
   >({});
   const [applyingIds, setApplyingIds] = useState<Set<number>>(new Set());
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  // How the open focus review is shown; fixed until it closes.
+  const [focusMode, setFocusMode] = useState<FocusMode>("modal");
+  // List scroll position to restore when leaving the page view.
+  const listScrollRef = useRef(0);
   const [showSummary, setShowSummary] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -255,9 +260,113 @@ const SuggestionsReview: React.FC<SuggestionsReviewProps> = ({
 
   const focusItems = items;
 
+  // ---- Page view (touch): a history entry per open review, so the browser's
+  // Back (swipe, Android back button) returns to the list. Review state lives
+  // here, not in the URL, so navigating never drops edits or decisions.
+  const REVIEW_PARAM = "review";
+  const scrollContainer = () =>
+    (document.querySelector("main") as HTMLElement | null) ?? null;
+
+  const reviewUrl = (docId: number | null) => {
+    const url = new URL(window.location.href);
+    if (docId === null) url.searchParams.delete(REVIEW_PARAM);
+    else url.searchParams.set(REVIEW_PARAM, String(docId));
+    return url.pathname + url.search + url.hash;
+  };
+
+  const openFocus = (index: number, pointerType: string | null) => {
+    const mode = focusModeFor(pointerType);
+    setFocusMode(mode);
+    setFocusIndex(index);
+    if (mode === "page") {
+      listScrollRef.current = scrollContainer()?.scrollTop ?? 0;
+      window.history.pushState(
+        { pgptReview: items[index].id, pgptReviewMode: "page" },
+        "",
+        reviewUrl(items[index].id)
+      );
+      requestAnimationFrame(() => scrollContainer()?.scrollTo({ top: 0 }));
+    }
+  };
+
+  const navigateFocus = (index: number) => {
+    setFocusIndex(index);
+    if (focusMode === "page" && items[index]) {
+      // Replace, not push: one Back always returns to the list.
+      window.history.replaceState(
+        { ...(window.history.state || {}), pgptReview: items[index].id, pgptReviewMode: "page" },
+        "",
+        reviewUrl(items[index].id)
+      );
+      scrollContainer()?.scrollTo({ top: 0 });
+    }
+  };
+
+  const closeFocus = () => {
+    if (focusMode === "page" && window.history.state?.pgptReview) {
+      // Leave via history so Back/Forward stay consistent; popstate closes it.
+      window.history.back();
+      return;
+    }
+    setFocusIndex(null);
+  };
+
+  useEffect(() => {
+    const onPopState = (e: PopStateEvent) => {
+      const state = e.state as { pgptReview?: number; preview?: boolean } | null;
+      if (state?.preview) return; // the preview handles its own entry
+      if (state?.pgptReview) {
+        // Forward into a review: reopen that document if it is still here.
+        const idx = items.findIndex((item) => item.id === state.pgptReview);
+        if (idx >= 0) {
+          setFocusMode("page");
+          setFocusIndex((current) => {
+            // Only a different document starts at the top. Returning from the
+            // preview lands on the same document and keeps its scroll position.
+            if (current !== idx) {
+              requestAnimationFrame(() => scrollContainer()?.scrollTo({ top: 0 }));
+            }
+            return idx;
+          });
+          return;
+        }
+      }
+      setFocusIndex((current) => {
+        if (current !== null) {
+          requestAnimationFrame(() =>
+            scrollContainer()?.scrollTo({ top: listScrollRef.current })
+          );
+        }
+        return null;
+      });
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [items]);
+
+  // A stale ?review= (reload, bookmark, or review finished while open) must not
+  // linger in the address bar.
+  useEffect(() => {
+    if (focusIndex === null && new URL(window.location.href).searchParams.has(REVIEW_PARAM)) {
+      window.history.replaceState(window.history.state, "", reviewUrl(null));
+    }
+  });
+  useEffect(
+    () => () => {
+      if (new URL(window.location.href).searchParams.has(REVIEW_PARAM)) {
+        window.history.replaceState(null, "", reviewUrl(null));
+      }
+    },
+    []
+  );
+
+  const focusOpen = focusIndex !== null && !!focusItems[focusIndex];
+  const pageMode = focusOpen && focusMode === "page";
+
   return (
     // "suggestions-review" is a stable hook for E2E tests; keep it when restyling.
     <section aria-label="Review suggestions" className="suggestions-review">
+      <div hidden={pageMode}>
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold">Review suggestions</h1>
@@ -316,7 +425,7 @@ const SuggestionsReview: React.FC<SuggestionsReviewProps> = ({
             onApply={handleApplyOne}
             onSkip={handleSkip}
             onDiscard={handleDiscardOne}
-            onOpenFocus={() => setFocusIndex(index)}
+            onOpenFocus={(_docId, pointerType) => openFocus(index, pointerType)}
             applying={applyingIds.has(item.id)}
           />
         ))}
@@ -344,6 +453,8 @@ const SuggestionsReview: React.FC<SuggestionsReviewProps> = ({
             )}
           </div>
         </div>
+      </div>
+
       </div>
 
       {showSummary && (
@@ -378,8 +489,9 @@ const SuggestionsReview: React.FC<SuggestionsReviewProps> = ({
         onCancel={() => setShowDiscardConfirm(false)}
       />
 
-      {focusIndex !== null && focusItems[focusIndex] && (
+      {focusOpen && focusIndex !== null && (
         <FocusReview
+          variant={focusMode}
           items={focusItems}
           index={focusIndex}
           decisions={decisions}
@@ -389,8 +501,8 @@ const SuggestionsReview: React.FC<SuggestionsReviewProps> = ({
           onToggleField={handleToggleField}
           onApply={handleApplyOne}
           onSkip={handleSkip}
-          onNavigate={setFocusIndex}
-          onClose={() => setFocusIndex(null)}
+          onNavigate={navigateFocus}
+          onClose={closeFocus}
           applyingIds={applyingIds}
         />
       )}

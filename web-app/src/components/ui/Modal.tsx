@@ -16,7 +16,7 @@ interface ModalProps {
 const sizeClasses = {
   md: "w-full max-w-md",
   lg: "w-full max-w-2xl",
-  focus: "w-full max-w-6xl h-[85vh]",
+  focus: "w-full max-w-6xl h-full max-sm:rounded-none max-sm:border-0 sm:h-[85vh]",
 };
 
 const Modal: React.FC<ModalProps> = ({
@@ -38,7 +38,12 @@ const Modal: React.FC<ModalProps> = ({
       className="fixed inset-0 z-modal-backdrop bg-black/50"
       aria-hidden="true"
     />
-    <div className="fixed inset-0 z-modal flex items-center justify-center p-4">
+    <div
+      className={classNames(
+        "fixed inset-0 z-modal flex items-center justify-center",
+        size === "focus" ? "p-0 sm:p-4" : "p-4"
+      )}
+    >
       <DialogPanel
         transition
         className={classNames(
