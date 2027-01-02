@@ -6,6 +6,7 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import React, { useRef, useState } from "react";
+import classNames from "classnames";
 import { DocumentSuggestion, TagOption } from "../../DocumentProcessor";
 import Button from "../ui/Button";
 import Modal from "../ui/Modal";
@@ -15,6 +16,8 @@ import {
   SuggestionEditHandlers,
   countChanges,
 } from "./fields";
+import DocumentPreview from "./DocumentPreview";
+import { FocusMode } from "./openMode";
 import SuggestionFields from "./SuggestionFields";
 
 interface FocusReviewProps {
@@ -30,6 +33,8 @@ interface FocusReviewProps {
   onNavigate: (index: number) => void;
   onClose: () => void;
   applyingIds: Set<number>;
+  /** "page" renders in the page flow (touch); "modal" in a dialog (mouse). */
+  variant?: FocusMode;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -58,13 +63,16 @@ const FocusReview: React.FC<FocusReviewProps> = ({
   onNavigate,
   onClose,
   applyingIds,
+  variant = "modal",
 }) => {
+  const isPage = variant === "page";
   const item = items[index];
   // Track thumbnail failures per document so navigating resets the fallback.
   const [thumbFailedFor, setThumbFailedFor] = useState<Set<number>>(
     () => new Set()
   );
   const panelRef = useRef<HTMLDivElement>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   if (!item) return null;
 
@@ -79,6 +87,11 @@ const FocusReview: React.FC<FocusReviewProps> = ({
   const goNext = () => onNavigate(index < items.length - 1 ? index + 1 : 0);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (isPage && e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+      return;
+    }
     if (isEditableTarget(e.target)) return;
     switch (e.key) {
       case "j":
@@ -117,24 +130,36 @@ const FocusReview: React.FC<FocusReviewProps> = ({
     }
   };
 
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      size="focus"
-      hideTitle
-      title={`Focus view: ${item.original_document.title}`}
-      initialFocus={panelRef}
-    >
-      {/* Focus starts on the panel itself (not the first input) so j/k/a/s work immediately. */}
+  const body = (
+      // Focus starts on the panel itself (not the first input) so j/k/a/s work immediately.
       <div
         ref={panelRef}
         tabIndex={-1}
-        className="flex min-h-0 flex-1 flex-col outline-none"
+        className={
+          isPage
+            ? "flex flex-col outline-none"
+            : "flex min-h-0 flex-1 flex-col outline-none"
+        }
         onKeyDown={handleKeyDown}
       >
-        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3">
+        <header
+          className={classNames(
+            "flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2 sm:gap-4 sm:px-5 sm:py-3",
+            isPage && "sticky top-0 z-sticky bg-surface"
+          )}
+        >
           <div className="flex min-w-0 items-center gap-3">
+            {isPage && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Back to list"
+                className="-ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-md p-2 text-sm text-muted hover:bg-surface-2 hover:text-ink"
+              >
+                <ChevronLeftIcon className="h-5 w-5" aria-hidden="true" />
+                <span className="hidden sm:inline">Back to list</span>
+              </button>
+            )}
             <h3
               className="truncate text-sm font-medium"
               title={item.original_document.title}
@@ -154,14 +179,14 @@ const FocusReview: React.FC<FocusReviewProps> = ({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <span className="mr-2 text-xs tabular-nums text-faint">
-              Document {index + 1} of {items.length}
+            <span className="mr-1 text-xs tabular-nums text-faint sm:mr-2">
+              <span className="hidden sm:inline">Document </span>{index + 1}<span className="hidden sm:inline">&nbsp;of&nbsp;</span><span className="sm:hidden">/</span>{items.length}
             </span>
             <button
               type="button"
               onClick={goPrev}
               aria-label="Previous document"
-              className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-ink"
+              className="rounded-md p-2 text-muted hover:bg-surface-2 hover:text-ink sm:p-1.5"
             >
               <ChevronLeftIcon className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -169,23 +194,30 @@ const FocusReview: React.FC<FocusReviewProps> = ({
               type="button"
               onClick={goNext}
               aria-label="Next document"
-              className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-ink"
+              className="rounded-md p-2 text-muted hover:bg-surface-2 hover:text-ink sm:p-1.5"
             >
               <ChevronRightIcon className="h-4 w-4" aria-hidden="true" />
             </button>
+            {!isPage && (
             <button
               type="button"
               onClick={onClose}
               aria-label="Close focus view"
-              className="ml-1 rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-ink"
+              className="ml-1 rounded-md p-2 sm:p-1.5 text-muted hover:bg-surface-2 hover:text-ink"
             >
               <XMarkIcon className="h-4 w-4" aria-hidden="true" />
             </button>
+            )}
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1">
-          <div className="hidden min-h-0 w-1/2 flex-col border-r border-line bg-surface-2 md:flex">
+        <div className={isPage ? "flex" : "flex min-h-0 flex-1"}>
+          <div
+            className={classNames(
+              "hidden min-h-0 w-1/2 flex-col border-r border-line bg-surface-2",
+              !isPage && "md:flex"
+            )}
+          >
             <div className="flex shrink-0 items-center justify-center border-b border-line p-4">
               {thumbFailed ? (
                 <div className="flex h-40 w-32 items-center justify-center rounded border border-line bg-surface">
@@ -195,14 +227,21 @@ const FocusReview: React.FC<FocusReviewProps> = ({
                   />
                 </div>
               ) : (
-                <img
-                  src={`./api/documents/${item.id}/thumb`}
-                  alt={`Scan preview of “${item.original_document.title}”`}
-                  className="max-h-56 rounded border border-line bg-surface object-contain shadow-card"
-                  onError={() =>
-                    setThumbFailedFor((prev) => new Set(prev).add(item.id))
-                  }
-                />
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(true)}
+                  title="Open preview"
+                  className="cursor-zoom-in rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <img
+                    src={`./api/documents/${item.id}/thumb`}
+                    alt={`Scan preview of “${item.original_document.title}” (open full preview)`}
+                    className="max-h-56 rounded border border-line bg-surface object-contain shadow-card"
+                    onError={() =>
+                      setThumbFailedFor((prev) => new Set(prev).add(item.id))
+                    }
+                  />
+                </button>
               )}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -215,8 +254,38 @@ const FocusReview: React.FC<FocusReviewProps> = ({
             </div>
           </div>
 
-          <div className="flex min-h-0 w-full flex-col md:w-1/2">
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
+          <div
+            className={classNames(
+              "flex w-full flex-col",
+              !isPage && "min-h-0 md:w-1/2"
+            )}
+          >
+            <div
+              className={classNames(
+                "px-4 py-2 sm:px-5",
+                !isPage && "min-h-0 flex-1 overflow-y-auto"
+              )}
+            >
+              {!thumbFailed && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(true)}
+                  className={classNames(
+                    "mb-2 mt-2 flex w-full items-center gap-3 rounded-md border border-line bg-surface-2 p-2 text-left",
+                    !isPage && "md:hidden"
+                  )}
+                >
+                  <img
+                    src={`./api/documents/${item.id}/thumb`}
+                    alt=""
+                    className="h-20 w-16 shrink-0 rounded border border-line bg-surface object-cover object-top"
+                    onError={() =>
+                      setThumbFailedFor((prev) => new Set(prev).add(item.id))
+                    }
+                  />
+                  <span className="text-sm text-muted">Tap to view the document</span>
+                </button>
+              )}
               <SuggestionFields
                 suggestion={item}
                 availableTags={availableTags}
@@ -225,8 +294,23 @@ const FocusReview: React.FC<FocusReviewProps> = ({
                 handlers={handlers}
                 disabled={decision !== "pending" || applying}
               />
+              {isPage && (
+                <details className="mt-2 border-t border-line py-3">
+                  <summary className="cursor-pointer text-sm text-muted">
+                    Extracted text (what the AI read)
+                  </summary>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">
+                    {item.original_document.content || "No text extracted."}
+                  </p>
+                </details>
+              )}
             </div>
-            <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-3">
+            <footer
+              className={classNames(
+                "flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5",
+                isPage && "sticky bottom-0 z-sticky bg-surface"
+              )}
+            >
               <p className="hidden text-xs text-faint sm:block" aria-hidden="true">
                 <kbd className="rounded border border-line bg-surface-2 px-1">j</kbd>/
                 <kbd className="rounded border border-line bg-surface-2 px-1">k</kbd>{" "}
@@ -275,6 +359,40 @@ const FocusReview: React.FC<FocusReviewProps> = ({
           </div>
         </div>
       </div>
+  );
+
+  const preview = previewOpen && (
+    <DocumentPreview
+      documentId={item.id}
+      title={item.original_document.title}
+      onClose={() => setPreviewOpen(false)}
+      useHistory={isPage}
+    />
+  );
+
+  if (isPage) {
+    return (
+      <section
+        aria-label={`Review: ${item.original_document.title}`}
+        className="focus-review-page -mx-4 -my-8 bg-surface sm:-mx-6"
+      >
+        {body}
+        {preview}
+      </section>
+    );
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="focus"
+      hideTitle
+      title={`Focus view: ${item.original_document.title}`}
+      initialFocus={panelRef}
+    >
+      {body}
+      {preview}
     </Modal>
   );
 };

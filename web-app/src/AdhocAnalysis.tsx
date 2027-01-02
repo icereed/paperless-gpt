@@ -85,9 +85,9 @@ const AdhocAnalysis: React.FC = () => {
       <h1 className="text-3xl font-bold mb-6">Ad-hoc Analysis</h1>
 
       <div className="mb-6">
-        <div className="flex justify-between items-center mb-4">
-            <h2 className="text-2xl font-semibold text-gray-700 dark:text-gray-200">Documents to Analyze</h2>
-            <div className="flex space-x-2">
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+            <h2 className="text-xl sm:text-2xl font-semibold text-gray-700 dark:text-gray-200">Documents to Analyze</h2>
+            <div className="flex shrink-0 space-x-2">
                 <button onClick={handleSelectAll} className="bg-gray-200 dark:bg-gray-600 px-4 py-2 rounded">Select All</button>
                 <button onClick={handleSelectNone} className="bg-gray-200 dark:bg-gray-600 px-4 py-2 rounded">Select None</button>
             </div>

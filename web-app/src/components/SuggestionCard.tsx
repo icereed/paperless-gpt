@@ -3,7 +3,7 @@ import {
   CheckCircleIcon,
 } from "@heroicons/react/24/outline";
 import classNames from "classnames";
-import React from "react";
+import React, { useRef } from "react";
 import { DocumentSuggestion, TagOption } from "../DocumentProcessor";
 import Button from "./ui/Button";
 import {
@@ -25,7 +25,8 @@ interface SuggestionCardProps {
   onSkip: (docId: number) => void;
   /** Only for suggestions a workflow holds for approval. */
   onDiscard?: (docId: number) => void;
-  onOpenFocus: (docId: number) => void;
+  /** pointerType of the press that opened it ("touch", "mouse", "pen"), or null for keyboard. */
+  onOpenFocus: (docId: number, pointerType: string | null) => void;
   applying: boolean;
 }
 
@@ -43,6 +44,7 @@ const SuggestionCard: React.FC<SuggestionCardProps> = ({
   applying,
 }) => {
   const document = suggestion.original_document;
+  const lastPointerType = useRef<string | null>(null);
   const changeCount = countChanges(suggestion, excluded);
   const decided = decision !== "pending";
 
@@ -83,7 +85,15 @@ const SuggestionCard: React.FC<SuggestionCardProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => onOpenFocus(suggestion.id)}
+          onPointerDown={(e) => {
+            lastPointerType.current = e.pointerType;
+          }}
+          onClick={(e) => {
+            // detail === 0 means keyboard activation: no pointer involved.
+            const pointerType = e.detail === 0 ? null : lastPointerType.current;
+            lastPointerType.current = null;
+            onOpenFocus(suggestion.id, pointerType);
+          }}
           aria-label={`Open “${document.title}” in focus view`}
           title="Focus view (document text + scan)"
           className="rounded-md p-1.5 text-muted transition-colors duration-150 ease-out-quart hover:bg-surface-2 hover:text-ink"

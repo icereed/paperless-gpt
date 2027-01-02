@@ -90,9 +90,9 @@ const UndoCard: React.FC<ModificationProps> = ({
 
   return (
     <div className="undo-card relative bg-white dark:bg-gray-800 p-4 rounded-md shadow-md">
-      <div className="grid grid-cols-6">
-        <div className="col-span-5"> {/* Left content */}
-          <div className="grid grid-cols-3 gap-4 mb-4">
+      <div className="flex flex-col gap-2 sm:grid sm:grid-cols-6">
+        <div className="min-w-0 sm:col-span-5"> {/* Left content */}
+          <div className="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
             <div className="">
               <div className="text-xs uppercase text-gray-500 dark:text-gray-400 font-semibold mb-1">
                 Date Modified
@@ -131,7 +131,7 @@ const UndoCard: React.FC<ModificationProps> = ({
               <div className={`text-sm flex flex-nowrap ${Undone ? 'line-through' : ''}`}>
                 <span className="text-red-500 dark:text-red-400">Previous: &nbsp;</span>
                 <span
-                  className="text-gray-600 dark:text-gray-300 truncate overflow-hidden flex-shrink-0 whitespace-nowrap flex-1 max-w-full group relative"
+                  className="text-gray-600 dark:text-gray-300 truncate overflow-hidden min-w-0 whitespace-nowrap flex-1 max-w-full group relative"
                   { // Add tooltip if value is too long and not tags
                     ...(ModField !== 'tags' && PreviousValue.length > 100 ? {
                     'data-tooltip-id': `tooltip-${ID}-prev`
@@ -143,7 +143,7 @@ const UndoCard: React.FC<ModificationProps> = ({
               <div className={`text-sm flex flex-nowrap ${Undone ? 'line-through' : ''}`}>
                 <span className="text-green-500 dark:text-green-400">New: &nbsp;</span>
                 <span
-                  className="text-gray-600 dark:text-gray-300 truncate overflow-hidden flex-shrink-0 whitespace-nowrap flex-1 max-w-full group relative"
+                  className="text-gray-600 dark:text-gray-300 truncate overflow-hidden min-w-0 whitespace-nowrap flex-1 max-w-full group relative"
                   { // Add tooltip if value is too long and not tags
                     ...(ModField !== 'tags' && NewValue.length > 100 ? {
                     'data-tooltip-id': `tooltip-${ID}-new`
@@ -183,11 +183,11 @@ const UndoCard: React.FC<ModificationProps> = ({
             </Tooltip>
           </div>
         </div>
-        <div className="grid place-items-center"> {/* Button content */}
+        <div className="flex sm:grid sm:place-items-center"> {/* Button content */}
           <button
             onClick={() => onUndo(ID)}
             disabled={Undone}
-            className={`mt-2 mb-2 p-4 text-sm font-medium rounded-md min-w-[100px] max-w-[150px] text-center break-words ${Undone
+            className={`mt-2 mb-2 px-4 py-3 sm:p-4 text-sm font-medium rounded-md w-full sm:w-auto min-w-[100px] sm:max-w-[150px] text-center break-words ${Undone
               ? 'bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed'
               : 'bg-blue-500 dark:bg-blue-600 text-white hover:bg-blue-600 dark:hover:bg-blue-700'
               } transition-colors duration-200`}

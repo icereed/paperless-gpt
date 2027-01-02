@@ -124,7 +124,7 @@ const History: React.FC = () => {
         </p>
       ) : (
         <>
-          <div className="grid gap-4 md:grid-cols-1 lg:grid-cols-1 mb-6">
+          <div className="grid grid-cols-1 gap-4 mb-6">
             {modifications.map((modification) => (
               <UndoCard
                 key={modification.ID}

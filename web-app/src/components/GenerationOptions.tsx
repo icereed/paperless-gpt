@@ -90,10 +90,10 @@ const GenerationOptions: React.FC<GenerationOptionsProps> = ({
         }
       >
         <SparklesIcon className="h-4 w-4" aria-hidden="true" />
-        Generate suggestions
+        <span className="whitespace-nowrap">Generate suggestions</span>
         {selectedCount > 0 && <span aria-hidden="true">·</span>}
         {selectedCount > 0 && (
-          <span>
+          <span className="whitespace-nowrap">
             {selectedCount} {selectedCount === 1 ? "document" : "documents"}
           </span>
         )}
